@@ -97,6 +97,7 @@ PROFILES = (
 )
 FOUR_K_LOSSLESS_PROFILE = QualityProfile("4K MP4 sans perte", mode="4k-lossless")
 HD_PROFILE = QualityProfile("MP4 jusqu’en 1080p", max_height=1080, mode="compatible")
+FRAME_IO_ORIGINAL_PROFILE = QualityProfile("Original Frame.io", mode="frameio-original")
 EXTENSION_PROFILE_BY_KEY = {
     "best": PROFILES[0].label,
     # Compatibilité avec les requêtes créées par les anciennes versions.
@@ -107,6 +108,7 @@ EXTENSION_PROFILE_BY_KEY = {
     "4k-mkv": FOUR_K_LOSSLESS_PROFILE.label,
     "4k-lossless": FOUR_K_LOSSLESS_PROFILE.label,
     "hd": HD_PROFILE.label,
+    "original": FRAME_IO_ORIGINAL_PROFILE.label,
 }
 
 
@@ -766,6 +768,8 @@ def direct_stream_output_template(
     url: str,
     referer: str | None,
     title_hint: str | None,
+    *,
+    frame_io_original: bool = False,
 ) -> str | None:
     """Name generic direct media after its website and human page title."""
     try:
@@ -779,12 +783,14 @@ def direct_stream_output_template(
         or "vimeocdn.com" in hostname
         or ".ism/" in path
     )
-    if not direct_stream or not title_hint:
+    if not (direct_stream or frame_io_original) or not title_hint:
         return None
 
     title = re.sub(r"[\\/:]+", " – ", title_hint)
     title = re.sub(r"[\x00-\x1f\x7f]+", " ", title)
     title = re.sub(r"\s+", " ", title).strip(" .")[:140].rstrip(" .")
+    if frame_io_original:
+        title = re.sub(r"\.(?:mp4|mov|mxf|m4v|webm|mkv|avi)$", "", title, flags=re.IGNORECASE)
     if not title:
         return None
 
@@ -820,7 +826,8 @@ def direct_stream_output_template(
     if referer:
         try:
             page = urlparse(referer)
-            normalized_referer = page._replace(query="", fragment="").geturl()
+            version = parse_qs(page.query).get("version", [""])[0] if frame_io_original else ""
+            normalized_referer = page._replace(query=version, fragment="").geturl()
             page_host = (page.hostname or "").casefold()
             first_path_part = page.path.strip("/").split("/", 1)[0]
             if (page_host == "vimeo.com" or page_host.endswith(".vimeo.com")) and first_path_part.isdigit():
@@ -996,7 +1003,9 @@ def build_download_command(
     if not ffmpeg:
         raise ValueError("FFmpeg est nécessaire. Relancez installer.command.")
 
-    output_template = direct_stream_output_template(url, referer, title_hint)
+    output_template = direct_stream_output_template(
+        url, referer, title_hint, frame_io_original=profile == FRAME_IO_ORIGINAL_PROFILE,
+    )
     if output_template is None:
         output_template = (
             "%(channel,uploader,creator,webpage_url_domain,extractor|Source).60B"
@@ -1065,6 +1074,8 @@ def build_download_command(
             "--use-postprocessor", "ClipFlow4K",
             "--postprocessor-args", "ClipFlow4K+ffmpeg_o:-movflags -faststart",
         ])
+    elif profile == FRAME_IO_ORIGINAL_PROFILE:
+        command.extend(["--format", "best"])
     elif profile.audio_only:
         audio_selector = (
             "ba[format_note*=original]/ba/b"
@@ -1127,6 +1138,8 @@ class DownloadWorker:
         cookie_browser: str | None,
         automatic_cookies: bool = False,
         direct_4k_mkv: tuple[str, Path, str | None] | None = None,
+        redact_urls: bool = False,
+        single_file_download: bool = False,
     ) -> None:
         self.command = command
         self.youtube_hd_guard = is_youtube_url(command[-1]) and any(
@@ -1137,6 +1150,8 @@ class DownloadWorker:
         self.cookie_browser = cookie_browser
         self.automatic_cookies = automatic_cookies
         self.direct_4k_mkv = direct_4k_mkv
+        self.redact_urls = redact_urls
+        self.single_file_download = single_file_download
         self.process: subprocess.Popen[str] | None = None
         self.cancelled = False
         self.cookie_decision = threading.Event()
@@ -1304,7 +1319,9 @@ class DownloadWorker:
                     percent = float(parts[0].strip().replace("%", ""))
                 except ValueError:
                     percent = 0.0
-                if self._download_component >= 2:
+                if self.single_file_download:
+                    percent *= 0.99
+                elif self._download_component >= 2:
                     percent = 85.0 + (percent * 0.14)
                 else:
                     percent = percent * 0.85
@@ -1350,6 +1367,8 @@ class DownloadWorker:
                 elif line.startswith(("[VideoConvertor] Converting ", "[ClipFlow4K] Converting ", "[ExtractAudio] Destination:")):
                     audio = line.startswith("[ExtractAudio]")
                     self._start_conversion(line, audio)
+                if self.redact_urls:
+                    line = re.sub(r"https?://\S+", "[lien temporaire]", line)
                 self.events.put(("log", line))
         return (
             self.process.wait(),
@@ -1705,6 +1724,7 @@ class TubeSaveApp(tk.Tk):
         except ValueError as error:
             self._start_error(str(error))
             return
+        frame_io_download = self.request_referer is not None and urlparse(self.request_referer).netloc == "next.frame.io"
         self.request_referer = None
         self.request_source_title = None
         if self.request_browser == "firefox":
@@ -1736,6 +1756,8 @@ class TubeSaveApp(tk.Tk):
             cookie_source,
             self.automatic_browser_session and is_youtube_url(self.url.get()),
             direct_4k_mkv=direct_4k_mkv,
+            redact_urls=frame_io_download,
+            single_file_download=profile == FRAME_IO_ORIGINAL_PROFILE,
         )
         self.last_activity_at = time.monotonic()
         write_extension_status(self.active_job_id, "running", 1, "Analyse de la vidéo…")
@@ -1777,7 +1799,7 @@ class TubeSaveApp(tk.Tk):
                     self.folder.set(str(destination))
                     self.audio_only.set(quality == PROFILES[1].label)
                     self.request_profile = next(
-                        (profile for profile in (FOUR_K_LOSSLESS_PROFILE, HD_PROFILE)
+                        (profile for profile in (FOUR_K_LOSSLESS_PROFILE, HD_PROFILE, FRAME_IO_ORIGINAL_PROFILE)
                          if profile.label == quality),
                         PROFILES[0],
                     )

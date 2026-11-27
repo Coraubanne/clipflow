@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.3";
+const EXPECTED_EXTENSION_VERSION = "2.19.4";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -49,9 +49,7 @@ const UI_TEXT = {
     drmManifest: "Le manifeste de cette source est chiffré par DRM.", downloadConvert: "Télécharger et convertir en MP4",
     download4k: "Télécharger le MP4 4K sans perte",
     losslessFile: "MKV → MP4 · fichier parfois volumineux",
-    frameIoOriginal: "Original", frameIoDownload: "Ouvrir le téléchargement Frame.io",
-    frameIoDirections: "Menu du fichier → Download → Original",
-    frameIoUnavailable: "Le téléchargement de l’original est indisponible dans le menu Frame.io.",
+    frameIoOriginal: "Original", frameIoDownload: "Télécharger l’original",
     cancelDownload: "Annuler", cancelling: "Annulation…", conversionStage: "Conversion",
     unknownQuality: "Qualité inconnue",
     send: "Envoi…", unavailable: "ClipFlow est indisponible.", tf1Preparing: "Préparation automatique du flux TF1…",
@@ -95,9 +93,7 @@ const UI_TEXT = {
     drmManifest: "This source manifest is DRM-encrypted.", downloadConvert: "Download and convert to MP4",
     download4k: "Download lossless 4K MP4",
     losslessFile: "MKV → MP4 · file can be large",
-    frameIoOriginal: "Original", frameIoDownload: "Open Frame.io download",
-    frameIoDirections: "File menu → Download → Original",
-    frameIoUnavailable: "The original download is unavailable in the Frame.io menu.",
+    frameIoOriginal: "Original", frameIoDownload: "Download original",
     cancelDownload: "Cancel", cancelling: "Cancelling…", conversionStage: "Conversion",
     unknownQuality: "Unknown quality",
     send: "Sending…", unavailable: "ClipFlow is unavailable.", tf1Preparing: "Automatically preparing the TF1 stream…",
@@ -1166,56 +1162,6 @@ function qualityLabel(height) {
   return `${height}p`;
 }
 
-function openFrameIoDownload(expectedUrl) {
-  const assetUrl = new URL(expectedUrl);
-  const sameAsset = () => location.hostname === "next.frame.io"
-    && location.origin === assetUrl.origin
-    && location.pathname === assetUrl.pathname
-    && location.search === assetUrl.search;
-  const trigger = document.querySelector('[data-testid="breadcrumb-asset-menu-trigger"]');
-  if (!sameAsset() || !trigger) return false;
-
-  async function waitForElement(getElement) {
-    for (let attempt = 0; attempt < 12; attempt += 1) {
-      const element = getElement();
-      if (element) return element;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    return null;
-  }
-
-  // Open the menu once focus has returned from the extension popup to Frame.io.
-  setTimeout(async () => {
-    if (!sameAsset() || !trigger.isConnected) return;
-    const getMenu = () => document.getElementById(trigger.getAttribute("aria-controls"));
-    if (trigger.getAttribute("aria-expanded") !== "true") {
-      trigger.focus();
-      trigger.click();
-    }
-    const menu = await waitForElement(getMenu);
-    if (!sameAsset()) return;
-    if (!menu) {
-      trigger.focus();
-      trigger.animate([{ outline: "2px solid #7d7aff" }, { outlineColor: "transparent" }], 2000);
-      return;
-    }
-    const download = Array.from(menu.querySelectorAll('[role="menuitem"]')).find((item) => (
-      item.getAttribute("aria-haspopup") === "menu"
-      && item.getAttribute("aria-disabled") !== "true"
-      && /^(?:download|télécharger|téléchargement)$/i.test(item.textContent.trim())
-    ));
-    if (!download) return;
-    download.focus();
-    if (download.getAttribute("aria-expanded") !== "true") {
-      download.dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true }));
-      download.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
-    }
-    const original = await waitForElement(() => document.querySelector('[data-testid="Download original file"]'));
-    if (sameAsset() && original && original.getAttribute("aria-disabled") !== "true") original.focus();
-  }, 160);
-  return true;
-}
-
 function createVideoCard(video, index, initialQuality = "best") {
   let downloadQuality = initialQuality;
   const card = document.createElement("article");
@@ -1235,19 +1181,20 @@ function createVideoCard(video, index, initialQuality = "best") {
   detail.className = "video-detail";
   const videoFormat = document.createElement("span");
   videoFormat.className = "format-video";
-  videoFormat.textContent = initialQuality === "4k-mkv" ? t("losslessFile") : "MP4";
+  videoFormat.textContent = video.frameIoOriginal ? (video.label.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toUpperCase() || "Frame.io")
+    : initialQuality === "4k-mkv" ? t("losslessFile") : "MP4";
   const audioFormat = document.createElement("span");
   audioFormat.className = "format-audio";
   audioFormat.textContent = "MP3";
-  if (video.frameIoOriginal) detail.textContent = t("frameIoDirections");
-  else detail.append(videoFormat, audioFormat);
+  detail.append(videoFormat, audioFormat);
   const button = document.createElement("button");
   button.type = "button";
   button.className = "download";
   const actions = document.createElement("div");
   actions.className = "video-actions";
   actions.append(button);
-  const defaultButtonLabel = initialQuality === "4k-mkv" ? t("download4k") : requiresWebmConversion(video)
+  const defaultButtonLabel = video.frameIoOriginal ? t("frameIoDownload")
+    : initialQuality === "4k-mkv" ? t("download4k") : requiresWebmConversion(video)
     ? t("downloadConvert")
     : t("download");
   button.textContent = defaultButtonLabel;
@@ -1257,30 +1204,6 @@ function createVideoCard(video, index, initialQuality = "best") {
   card.append(heading, detail, actions, feedback);
 
   const page = activePage;
-  if (video.frameIoOriginal) {
-    button.textContent = t("frameIoDownload");
-    button.addEventListener("click", async () => {
-      button.disabled = true;
-      try {
-        const [injection] = await browserApi.scripting.executeScript({
-          target: { tabId: page.tabId },
-          func: openFrameIoDownload,
-          args: [video.url],
-        });
-        if (injection?.result) {
-          window.close();
-        } else {
-          feedback.textContent = t("frameIoUnavailable");
-        }
-      } catch (_error) {
-        feedback.textContent = t("frameIoUnavailable");
-      } finally {
-        button.disabled = false;
-      }
-    });
-    return card;
-  }
-
   if (video.drmProtected) {
     button.disabled = true;
     button.textContent = t("protected");
@@ -1297,6 +1220,7 @@ function createVideoCard(video, index, initialQuality = "best") {
     try {
       const response = await runtimeMessage({
         type: "download",
+        frameIoOriginal: video.frameIoOriginal === true,
         tabId: page.tabId,
         url: video.url,
         referer,
@@ -1339,7 +1263,7 @@ function createVideoCard(video, index, initialQuality = "best") {
     startDownload(button, settings.audioOnly ? "audio" : downloadQuality, defaultButtonLabel);
   });
 
-  if (initialQuality === "best") {
+  if (initialQuality === "best" && !video.frameIoOriginal) {
     const slot = nextFormatProbeSlot++ % formatProbeSlots.length;
     formatProbeSlots[slot] = formatProbeSlots[slot]
       .then(async () => {
@@ -1365,7 +1289,6 @@ function createVideoCard(video, index, initialQuality = "best") {
 async function scan({ refreshFormats = false } = {}) {
   const request = ++scanRequest;
   activePage = null;
-  document.body.classList.remove("frameio-asset");
   videos.replaceChildren();
   pageTitle.textContent = t("analyzingPage");
   setStatus(t("searchingPlayers"));
@@ -1402,7 +1325,6 @@ async function scan({ refreshFormats = false } = {}) {
     if (request !== scanRequest) return;
     const mainResult = results.find((result) => result.frameId === 0)?.result;
     if (!mainResult) throw new Error(t("pageNoResponse"));
-    document.body.classList.toggle("frameio-asset", Boolean(mainResult.frameIoAsset));
     const topPlayerKeys = new Set(mainResult.videos.map((video) => video.playerKey).filter(Boolean));
     const singleEmbeddedPlayer = topPlayerKeys.has("embed-0")
       && !Array.from(topPlayerKeys).some((key) => /^embed-[1-9]\d*$/.test(key));

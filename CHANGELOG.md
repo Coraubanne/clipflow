@@ -2,6 +2,10 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.4 — 2026-11-27
+
+- Download the original Frame.io V4 file directly in ClipFlow, with download progress and the selected destination.
+
 ## 2.19.3 — 2026-11-27
 
 - Show one card per Frame.io V4 asset and direct users to Frame.io’s original-file download.

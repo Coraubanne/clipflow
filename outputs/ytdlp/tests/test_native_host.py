@@ -68,6 +68,21 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual(job["destination"], str(home.resolve() / "Downloads"))
         self.assertFalse(job["completionSound"])
 
+    def test_original_profile_restricts_frame_io_source_and_referer(self):
+        message = {
+            "url": "https://assets.frame.io/video.mp4?Signature=example",
+            "referer": "https://next.frame.io/project/project-id/view/asset-id",
+            "quality": "original",
+            "destination": "downloads",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            self.assertEqual(validated_download_job(message, home)["quality"], "original")
+            with self.assertRaises(ValueError):
+                validated_download_job({**message, "url": "https://example.org/movie.mp4"}, home)
+            with self.assertRaises(ValueError):
+                validated_download_job({**message, "referer": "https://example.org/"}, home)
+
     def test_generic_video_url_and_referer_are_accepted(self):
         with tempfile.TemporaryDirectory() as directory:
             job = validated_download_job(

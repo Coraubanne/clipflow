@@ -10,6 +10,7 @@ from unittest.mock import patch
 from app import (
     EXTENSION_PROFILE_BY_KEY,
     FOUR_K_LOSSLESS_PROFILE,
+    FRAME_IO_ORIGINAL_PROFILE,
     PROFILES,
     DownloadWorker,
     acquire_agent_lock,
@@ -252,6 +253,19 @@ class TubeSaveTests(unittest.TestCase):
         self.assertIn("[ext=mp4]", selector)
         self.assertIn("[vcodec^=avc1]", selector)
         self.assertTrue(selector.startswith("bv[ext=mp4][vcodec^=avc1][height>=720][protocol^=http]"))
+
+    def test_frame_io_original_uses_single_source_without_remuxing_or_encoding(self):
+        url = "https://assets.frame.io/asset/film.mp4?Signature=example"
+        command = build_download_command(
+            ["python", "-m", "yt_dlp"], url, Path("/tmp/downloads"),
+            FRAME_IO_ORIGINAL_PROFILE, Path("/tmp/ffmpeg"), None,
+            "https://next.frame.io/project/project-id/view/asset-id", "Titre.mp4",
+        )
+        self.assertEqual(command[command.index("--format") + 1], "best")
+        self.assertNotIn("--merge-output-format", command)
+        self.assertNotIn("--recode-video", command)
+        self.assertTrue(command[command.index("--output") + 1].startswith("Frame.io — Titre ["))
+        self.assertEqual(command[-1], url)
 
     def test_youtube_audio_only_prefers_original_track_with_safe_fallback(self):
         with tempfile.TemporaryDirectory() as directory:

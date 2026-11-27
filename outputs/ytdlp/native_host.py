@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, urlparse
 
 
 MAX_MESSAGE_SIZE = 1024 * 1024
-QUALITY_KEYS = {"best", "audio", "1080", "720", "480", "4k-mkv", "4k-lossless", "hd"}
+QUALITY_KEYS = {"best", "audio", "1080", "720", "480", "4k-mkv", "4k-lossless", "hd", "original"}
 DESTINATION_KEYS = {"downloads", "movies", "desktop", "custom", "premiere"}
 JOB_ID_LENGTH_LIMIT = 96
 PREMIERE_STATE_MAX_AGE_SECONDS = 15
@@ -236,6 +236,17 @@ def validated_download_job(message: dict[str, object], home: Path | None = None)
     quality = message.get("quality", "best")
     if quality not in QUALITY_KEYS:
         raise ValueError("Qualité de téléchargement invalide.")
+    if quality == "original":
+        referer = message.get("referer")
+        source = urlparse(str(url))
+        if (
+            not is_public_web_url(referer)
+            or urlparse(str(referer)).netloc != "next.frame.io"
+            or urlparse(str(referer)).scheme != "https"
+            or source.scheme != "https"
+            or source.netloc != "assets.frame.io"
+        ):
+            raise ValueError("Le fichier original doit provenir d’une page vidéo Frame.io.")
     if quality in {"1080", "720", "480"}:
         quality = "best"
     destination_key = message.get("destination", "downloads")

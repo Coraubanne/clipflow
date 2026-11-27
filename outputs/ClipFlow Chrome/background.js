@@ -17,6 +17,7 @@ const FORMAT_CACHE_LIMIT = 48;
 let networkMediaWrites = Promise.resolve();
 let formatCacheWrites = Promise.resolve();
 const pendingFormatProbes = new Map();
+const pendingFrameIoDownloads = new Set();
 const tf1HlsRequests = new Set();
 const activeJobPollers = new Map();
 
@@ -444,12 +445,14 @@ function backgroundText(language, key) {
       refused: "ClipFlow n’a pas accepté la demande.", requestRefused: "Demande refusée.", invalidTab: "Onglet invalide.",
       unknownAction: "Action inconnue.", invalidVideo: "Adresse de vidéo invalide.", invalidReferer: "Adresse de page d’origine invalide.",
       chooseFolder: "Choisissez d’abord un dossier de destination.",
+      frameIoUnavailable: "Frame.io n’a pas fourni le lien de l’original. Vérifiez que ce fichier est téléchargeable et réessayez.",
     },
     en: {
       engineUnavailable: "The ClipFlow engine is unavailable. Reinstall the app and try again.",
       refused: "ClipFlow did not accept the request.", requestRefused: "Request denied.", invalidTab: "Invalid tab.",
       unknownAction: "Unknown action.", invalidVideo: "Invalid video address.", invalidReferer: "Invalid source page address.",
       chooseFolder: "Choose a destination folder first.",
+      frameIoUnavailable: "Frame.io did not provide an original-file link. Check that this file is available for download and try again.",
     },
   };
   return messages[interfaceLanguage(language)][key];
@@ -497,6 +500,98 @@ async function probeMediaFormats(url, referer, language, refresh) {
   })().finally(() => pendingFormatProbes.delete(key));
   pendingFormatProbes.set(key, probe);
   return probe;
+}
+
+async function findFrameIoOriginal(assetUrl) {
+  const asset = new URL(assetUrl);
+  const sameAsset = () => location.origin === asset.origin && location.pathname === asset.pathname
+    && new URL(location.href).searchParams.get("version") === asset.searchParams.get("version");
+  const trigger = document.querySelector('[data-testid="breadcrumb-asset-menu-trigger"]');
+  if (location.origin !== "https://next.frame.io" || !sameAsset() || !trigger) return null;
+
+  async function waitFor(getValue, timeout) {
+    const deadline = Date.now() + timeout;
+    do {
+      if (!sameAsset()) return null;
+      const value = getValue();
+      if (value) return value;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } while (Date.now() < deadline);
+    return null;
+  }
+
+  if (trigger.getAttribute("aria-expanded") !== "true") {
+    trigger.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  }
+  const menu = await waitFor(() => document.getElementById(trigger.getAttribute("aria-controls")), 1250);
+  const download = Array.from(menu?.querySelectorAll('[role="menuitem"]') || []).find((item) => (
+    item.getAttribute("aria-haspopup") === "menu"
+    && !item.hasAttribute("disabled") && item.getAttribute("aria-disabled") !== "true"
+    && /^(?:download|télécharger|téléchargement)$/i.test(item.textContent.trim())
+  ));
+  if (!download) return null;
+  if (download.getAttribute("aria-expanded") !== "true") {
+    download.dispatchEvent(new Event("touchstart", { bubbles: true, cancelable: true }));
+  }
+  const original = await waitFor(() => document.querySelector('[data-testid="Download original file"]'), 1250);
+  if (!original || original.hasAttribute("disabled") || original.getAttribute("aria-disabled") === "true") return null;
+
+  // The official download action gives the browser a temporary URL in a hidden iframe.
+  // Hand that URL to ClipFlow before the iframe starts a duplicate browser transfer.
+  const body = document.body;
+  const originalAppend = body.appendChild;
+  const ownAppend = Object.getOwnPropertyDescriptor(body, "appendChild");
+  const storage = window.localStorage;
+  const originalGetItem = Storage.prototype.getItem;
+  let source = "";
+  const existingDialogs = new Set(document.querySelectorAll('[role="dialog"], [role="alertdialog"]'));
+  let confirmed = false;
+  function captureDownload(node) {
+    const frame = node instanceof DocumentFragment && node.childElementCount === 1 ? node.firstElementChild : null;
+    if (frame instanceof HTMLIFrameElement && frame.style.display === "none" && sameAsset()) {
+      const target = new URL(frame.src, location.href);
+      if (target.origin === "https://assets.frame.io" && !target.username && !target.password
+        && target.searchParams.has("response-content-disposition")
+        && target.searchParams.has("Signature") && target.searchParams.has("Key-Pair-Id")) {
+        source = target.href;
+        return node;
+      }
+    }
+    return originalAppend.call(this, node);
+  }
+  function browserTransferPreference(key) {
+    if (this === storage && key === "downloadPreference") return '"browser"';
+    return originalGetItem.call(this, key);
+  }
+  try {
+    // Keep Frame.io's desktop transfer preference intact while this action uses its browser route.
+    Storage.prototype.getItem = browserTransferPreference;
+    body.appendChild = captureDownload;
+    original.click();
+    return await waitFor(() => {
+      if (!source && !confirmed) {
+        for (const dialog of document.querySelectorAll('[role="dialog"], [role="alertdialog"]')) {
+          if (existingDialogs.has(dialog)) continue;
+          const browserOption = Array.from(dialog.querySelectorAll('button, [role="button"]')).find((button) => (
+            !button.hasAttribute("disabled") && button.getAttribute("aria-disabled") !== "true"
+            && /^(?:download in browser|télécharger dans (?:le )?navigateur)$/i.test(button.textContent.trim())
+          ));
+          if (browserOption) {
+            confirmed = true;
+            browserOption.click();
+            break;
+          }
+        }
+      }
+      return source;
+    }, 15000);
+  } finally {
+    if (Storage.prototype.getItem === browserTransferPreference) Storage.prototype.getItem = originalGetItem;
+    if (body.appendChild === captureDownload) {
+      if (ownAppend) Object.defineProperty(body, "appendChild", ownAppend);
+      else delete body.appendChild;
+    }
+  }
 }
 
 async function handleMessage(message, sender) {
@@ -614,6 +709,31 @@ async function handleMessage(message, sender) {
   if (sourceTitle) nativeRequest.sourceTitle = sourceTitle;
 
   const tabId = Number(message.tabId);
+  if (message.frameIoOriginal === true) {
+    const asset = new URL(url);
+    const error = backgroundText(language, "frameIoUnavailable");
+    if (!Number.isInteger(tabId) || tabId < 0 || asset.origin !== "https://next.frame.io"
+      || !/^\/project\/[^/]+\/view\/[^/]+/.test(asset.pathname) || pendingFrameIoDownloads.has(tabId)) throw new Error(error);
+    pendingFrameIoDownloads.add(tabId);
+    try {
+      const [injection] = await browserApi.scripting.executeScript({
+        target: { tabId },
+        world: "MAIN",
+        func: findFrameIoOriginal,
+        args: [url],
+      });
+      const resolved = normalizedWebUrl(injection?.result, error);
+      if (new URL(resolved).origin !== "https://assets.frame.io") throw new Error(error);
+      nativeRequest.url = resolved;
+      nativeRequest.referer = url;
+      nativeRequest.quality = quality === "audio" ? "audio" : "original";
+      const response = await sendNativeMessage(nativeRequest);
+      await rememberActiveJob(tabId, response, language, sourceTitle);
+      return response;
+    } finally {
+      pendingFrameIoDownloads.delete(tabId);
+    }
+  }
   let refererUrl;
   try { refererUrl = referer ? new URL(referer) : null; } catch (_error) { refererUrl = null; }
   const isTf1Page = refererUrl && /(^|\.)tf1\.fr$/i.test(refererUrl.hostname);
