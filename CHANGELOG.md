@@ -2,6 +2,12 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.5 — 2026-11-30
+
+- Restore YouTube resolution and 4K detection when sign-in is required and automatic browser-session access is enabled.
+- Show when quality verification is in progress or YouTube requires sign-in.
+- Update yt-dlp to 2026.11.23.
+
 ## 2.19.4 — 2026-11-27
 
 - Download the original Frame.io V4 file directly in ClipFlow, with download progress and the selected destination.

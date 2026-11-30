@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.4";
+const EXPECTED_EXTENSION_VERSION = "2.19.5";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -52,6 +52,8 @@ const UI_TEXT = {
     frameIoOriginal: "Original", frameIoDownload: "Télécharger l’original",
     cancelDownload: "Annuler", cancelling: "Annulation…", conversionStage: "Conversion",
     unknownQuality: "Qualité inconnue",
+    checkingFormats: "Analyse…",
+    formatsNeedSignIn: "YouTube demande une connexion pour vérifier les qualités disponibles.",
     send: "Envoi…", unavailable: "ClipFlow est indisponible.", tf1Preparing: "Préparation automatique du flux TF1…",
     startedBackground: "Téléchargement démarré en arrière-plan.", inProgress: "En cours",
     chromePageUnsupported: "Cette page du navigateur ne peut pas être analysée.", pageNoResponse: "La page n’a pas répondu à l’analyse.",
@@ -96,6 +98,8 @@ const UI_TEXT = {
     frameIoOriginal: "Original", frameIoDownload: "Download original",
     cancelDownload: "Cancel", cancelling: "Cancelling…", conversionStage: "Conversion",
     unknownQuality: "Unknown quality",
+    checkingFormats: "Checking…",
+    formatsNeedSignIn: "YouTube requires sign-in to check available resolutions.",
     send: "Sending…", unavailable: "ClipFlow is unavailable.", tf1Preparing: "Automatically preparing the TF1 stream…",
     startedBackground: "Download started in the background.", inProgress: "In progress",
     chromePageUnsupported: "This browser page cannot be analyzed.", pageNoResponse: "The page did not respond to analysis.",
@@ -1164,6 +1168,7 @@ function qualityLabel(height) {
 
 function createVideoCard(video, index, initialQuality = "best") {
   let downloadQuality = initialQuality;
+  const probeFormats = initialQuality === "best" && !video.frameIoOriginal && !video.drmProtected;
   const card = document.createElement("article");
   card.className = "video-card";
   card.dataset.quality = initialQuality;
@@ -1172,7 +1177,8 @@ function createVideoCard(video, index, initialQuality = "best") {
   heading.className = "video-heading";
   const kind = document.createElement("span");
   kind.className = "video-kind";
-  kind.textContent = video.frameIoOriginal ? t("frameIoOriginal") : qualityLabel(video.height);
+  kind.textContent = video.frameIoOriginal ? t("frameIoOriginal")
+    : probeFormats && !video.height ? t("checkingFormats") : qualityLabel(video.height);
   const title = document.createElement("div");
   title.className = "video-title";
   title.textContent = video.label;
@@ -1263,7 +1269,7 @@ function createVideoCard(video, index, initialQuality = "best") {
     startDownload(button, settings.audioOnly ? "audio" : downloadQuality, defaultButtonLabel);
   });
 
-  if (initialQuality === "best" && !video.frameIoOriginal) {
+  if (probeFormats) {
     const slot = nextFormatProbeSlot++ % formatProbeSlots.length;
     formatProbeSlots[slot] = formatProbeSlots[slot]
       .then(async () => {
@@ -1275,12 +1281,17 @@ function createVideoCard(video, index, initialQuality = "best") {
         if (!card.isConnected || page !== activePage) return;
         const height = result.hdHeight || result.standardHeight || video.height;
         kind.textContent = qualityLabel(height);
+        if (result.probeState === "authentication-required" && !feedback.textContent && !button.disabled) {
+          feedback.textContent = t("formatsNeedSignIn");
+        }
         if (result.hdHeight && result.hdHeight !== result.standardHeight) downloadQuality = "hd";
         if (result.mkvHeight !== 2160) return;
         card.classList.toggle("no-standard", result.standardAvailable === false);
         card.after(createVideoCard({ ...video, height: result.mkvHeight }, index, "4k-mkv"));
       })
-      .catch(() => {});
+      .catch(() => {
+        if (card.isConnected && page === activePage) kind.textContent = qualityLabel(video.height);
+      });
   }
 
   return card;

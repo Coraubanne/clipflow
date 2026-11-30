@@ -37,6 +37,7 @@ from app import (
     recover_orphaned_extension_statuses,
     wait_for_premiere_import,
     play_completion_sound,
+    probe_media_formats,
     resume_legacy_partials,
     validation_timed_out,
     with_browser_cookies,
@@ -129,6 +130,30 @@ class TubeSaveTests(unittest.TestCase):
                 self.assertEqual(formats.get("mkvHeight"), 2160 if expected else None)
                 if expected:
                     self.assertEqual(formats["hdHeight"], 1080)
+
+    def test_youtube_format_probe_retries_with_the_authorized_browser_session(self):
+        url = "https://www.youtube.com/watch?v=example"
+        blocked = subprocess.CompletedProcess([], 1, "", "Sign in to confirm you’re not a bot")
+        recovered = subprocess.CompletedProcess([], 0, '{"id":"example"}', "")
+        formats = {"standardHeight": 1080, "standardAvailable": True, "mkvHeight": 2160}
+        with (patch("app.yt_dlp_prefix", return_value=["yt-dlp"]),
+              patch("app.ffmpeg_executable", return_value=Path("/ffmpeg")),
+              patch("app.automatic_browser_session_enabled", return_value=True),
+              patch("app.subprocess.run", side_effect=[blocked, recovered]) as run,
+              patch("app.describe_media_formats", return_value=formats)):
+            self.assertEqual(probe_media_formats(url, browser="firefox"), formats)
+        self.assertNotIn("--cookies-from-browser", run.call_args_list[0].args[0])
+        self.assertEqual(run.call_args.args[0][-4:], ["--cookies-from-browser", "firefox", "--", url])
+
+    def test_youtube_format_probe_reports_sign_in_when_browser_session_is_disabled(self):
+        url = "https://www.youtube.com/watch?v=example"
+        blocked = subprocess.CompletedProcess([], 1, "", "Sign in to confirm you're not a bot")
+        with (patch("app.yt_dlp_prefix", return_value=["yt-dlp"]),
+              patch("app.ffmpeg_executable", return_value=Path("/ffmpeg")),
+              patch("app.automatic_browser_session_enabled", return_value=False),
+              patch("app.subprocess.run", return_value=blocked) as run):
+            self.assertEqual(probe_media_formats(url, browser="chrome"), {"probeState": "authentication-required"})
+        self.assertEqual(run.call_count, 1)
 
     def test_conversion_progress_reads_latest_ffmpeg_timestamp(self):
         with tempfile.TemporaryDirectory() as directory:

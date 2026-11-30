@@ -688,11 +688,12 @@ def last_used_browser_profile(browser: Path | None, home: Path | None = None) ->
 
 def with_browser_cookies(command: list[str], browser_name: str) -> list[str]:
     """Add yt-dlp's in-memory browser cookie option before the final URL."""
+    end_of_options = -2 if command[-2:-1] == ["--"] else -1
     return [
-        *command[:-1],
+        *command[:end_of_options],
         "--cookies-from-browser",
         browser_name,
-        command[-1],
+        *command[end_of_options:],
     ]
 
 
@@ -923,7 +924,9 @@ def standard_video_selector(url: str, max_height: int | None = None) -> str:
     return f"{original_audio}{direct}/{direct_combined}/{fallback}/{generic_mp4}"
 
 
-def probe_media_formats(url: str, referer: str | None = None) -> dict[str, object]:
+def probe_media_formats(
+    url: str, referer: str | None = None, *, browser: str | None = None,
+) -> dict[str, object]:
     prefix = yt_dlp_prefix()
     ffmpeg = ffmpeg_executable()
     if not prefix or not ffmpeg:
@@ -938,11 +941,27 @@ def probe_media_formats(url: str, referer: str | None = None) -> dict[str, objec
     ]
     if referer:
         command.extend(["--referer", referer])
-    try:
-        result = subprocess.run(
-            [*command, "--", url], env=child_environment(ca_bundle()),
+    command.extend(["--", url])
+
+    def fetch_formats(arguments: list[str]) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            arguments, env=child_environment(ca_bundle()),
             capture_output=True, text=True, timeout=12, check=False,
         )
+
+    try:
+        result = fetch_formats(command)
+        if result.returncode and is_youtube_url(url) and authentication_required_output(result.stderr):
+            if browser not in ("chrome", "firefox") or not automatic_browser_session_enabled():
+                return {"probeState": "authentication-required"}
+            chromium = chromium_browser() if browser == "chrome" else None
+            source = ("firefox" if browser == "firefox"
+                      else browser_cookie_source(chromium, last_used_browser_profile(chromium)))
+            if not source:
+                return {"probeState": "authentication-required"}
+            result = fetch_formats(with_browser_cookies(command, source))
+            if result.returncode and authentication_required_output(result.stderr):
+                return {"probeState": "authentication-required"}
         info = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}

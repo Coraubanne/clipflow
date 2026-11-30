@@ -454,7 +454,9 @@ def handle_message(message: object) -> dict[str, object]:
             return {"ok": True, "available": False}
         from app import probe_media_formats
 
-        formats = probe_media_formats(str(url), str(referer) if referer else None)
+        formats = probe_media_formats(
+            str(url), str(referer) if referer else None, browser=message.get("browser"),
+        )
         return {"ok": True, "available": bool(formats.get("mkvHeight")), **formats}
     if action == "status":
         return read_status(message)

@@ -487,7 +487,10 @@ async function probeMediaFormats(url, referer, language, refresh) {
       const cached = (await readFormatCache()).find((entry) => entry.key === key);
       if (cached) return cached.result;
     }
-    const result = await sendNativeMessage({ action: "probe_media_formats", url, referer, language });
+    const result = await sendNativeMessage({
+      action: "probe_media_formats", url, referer, language,
+      browser: isFirefox ? "firefox" : "chrome",
+    });
     if (result.standardAvailable === true || result.mkvHeight === 2160) {
       formatCacheWrites = formatCacheWrites.then(async () => {
         const others = (await readFormatCache()).filter((entry) => entry.key !== key);
