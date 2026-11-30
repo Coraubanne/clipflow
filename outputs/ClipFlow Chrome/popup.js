@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.7";
+const EXPECTED_EXTENSION_VERSION = "2.19.8";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -47,8 +47,8 @@ const UI_TEXT = {
     downloadCancelled: "Téléchargement annulé", downloadError: "Échec du téléchargement",
     downloadFailed: "Le téléchargement a échoué.", protected: "Protégée",
     drmManifest: "Le manifeste de cette source est chiffré par DRM.", downloadConvert: "Télécharger et convertir en MP4",
-    download4k: "Télécharger le MP4 4K sans perte",
-    losslessFile: "MKV → MP4 · fichier parfois volumineux",
+    download4k: "Télécharger en 4K",
+    conversionToMp4: "Conversion en MP4",
     frameIoOriginal: "Original", frameIoDownload: "Télécharger l’original",
     cancelDownload: "Annuler", cancelling: "Annulation…", conversionStage: "Conversion",
     unknownQuality: "Qualité inconnue",
@@ -94,8 +94,8 @@ const UI_TEXT = {
     downloadCancelled: "Download cancelled", downloadError: "Download failed",
     downloadFailed: "The download failed.", protected: "Protected",
     drmManifest: "This source manifest is DRM-encrypted.", downloadConvert: "Download and convert to MP4",
-    download4k: "Download lossless 4K MP4",
-    losslessFile: "MKV → MP4 · file can be large",
+    download4k: "Download in 4K",
+    conversionToMp4: "Convert to MP4",
     frameIoOriginal: "Original", frameIoDownload: "Download original",
     cancelDownload: "Cancel", cancelling: "Cancelling…", conversionStage: "Conversion",
     unknownQuality: "Unknown quality",
@@ -1247,8 +1247,9 @@ function createVideoCard(video, index, initialQuality = "best") {
   detail.className = "video-detail";
   const videoFormat = document.createElement("span");
   videoFormat.className = "format-video";
-  videoFormat.textContent = video.frameIoOriginal ? (video.label.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toUpperCase() || "Frame.io")
-    : initialQuality === "4k-mkv" ? t("losslessFile") : "MP4";
+  videoFormat.textContent = video.frameIoOriginal
+    ? (video.label.match(/\.([a-z0-9]{2,4})$/i)?.[1]?.toUpperCase() || "Frame.io")
+    : initialQuality === "4k-mkv" ? t("conversionToMp4") : "MP4";
   const audioFormat = document.createElement("span");
   audioFormat.className = "format-audio";
   audioFormat.textContent = "MP3";

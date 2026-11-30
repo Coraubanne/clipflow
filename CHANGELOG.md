@@ -2,6 +2,10 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.8 — 2026-11-30
+
+- Simplify the 4K download button and show the MP4 conversion on the card.
+
 ## 2.19.7 — 2026-11-30
 
 - Show YouTube download resolutions immediately when the player already provides them, including on a first visit. Check formats in the background when the player data is incomplete.
