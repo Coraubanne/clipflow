@@ -2,6 +2,10 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.7 — 2026-11-30
+
+- Show YouTube download resolutions immediately when the player already provides them, including on a first visit. Check formats in the background when the player data is incomplete.
+
 ## 2.19.6 — 2026-11-30
 
 - Reuse confirmed YouTube resolutions when ClipFlow is reopened and prepare format results when switching videos in the same authorized tab.

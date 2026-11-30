@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.6";
+const EXPECTED_EXTENSION_VERSION = "2.19.7";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -52,6 +52,7 @@ const UI_TEXT = {
     frameIoOriginal: "Original", frameIoDownload: "Télécharger l’original",
     cancelDownload: "Annuler", cancelling: "Annulation…", conversionStage: "Conversion",
     unknownQuality: "Qualité inconnue",
+    bestMp4: "Meilleur MP4", upToQuality: "Jusqu’à {quality}",
     checkingFormats: "Analyse…",
     formatsNeedSignIn: "YouTube demande une connexion pour vérifier les qualités disponibles.",
     send: "Envoi…", unavailable: "ClipFlow est indisponible.", tf1Preparing: "Préparation automatique du flux TF1…",
@@ -98,6 +99,7 @@ const UI_TEXT = {
     frameIoOriginal: "Original", frameIoDownload: "Download original",
     cancelDownload: "Cancel", cancelling: "Cancelling…", conversionStage: "Conversion",
     unknownQuality: "Unknown quality",
+    bestMp4: "Best MP4", upToQuality: "Up to {quality}",
     checkingFormats: "Checking…",
     formatsNeedSignIn: "YouTube requires sign-in to check available resolutions.",
     send: "Sending…", unavailable: "ClipFlow is unavailable.", tf1Preparing: "Automatically preparing the TF1 stream…",
@@ -350,6 +352,56 @@ async function loadSettings() {
   }
   destination.value = settings.destination;
   void saveDestination().catch(() => {});
+}
+
+function readYouTubePlayerFormats(expectedId) {
+  // Runs in the page's world. Return only resolution information, never
+  // stream URLs or other playback data. A navigation can leave stale players.
+  const player = document.getElementById("movie_player")
+    || document.querySelector("ytd-player, .html5-video-player");
+  const current = player?.getPlayerResponse?.();
+  const response = [current, window.ytInitialPlayerResponse].find((data) =>
+    data?.videoDetails?.videoId === expectedId && data.playabilityStatus?.status === "OK");
+  if (!response || document.querySelector("video")?.mediaKeys) return null;
+
+  const streams = response.streamingData;
+  const formats = Array.isArray(streams?.formats) ? streams.formats : [];
+  const adaptive = Array.isArray(streams?.adaptiveFormats) ? streams.adaptiveFormats : [];
+  if (streams?.licenseInfos?.length || [...formats, ...adaptive].some((track) => track.drmFamilies?.length)) {
+    return null;
+  }
+
+  const isAudio = (track) => /^audio\/(?:mp4|webm)\b/i.test(track.mimeType || "");
+  const aac = adaptive.some((track) => /^audio\/mp4;.*\bmp4a\./i.test(track.mimeType || ""));
+  const avc = (track) => /^video\/mp4;.*\bavc1\./i.test(track.mimeType || "");
+  const heightOf = (track) => {
+    const height = Number(track.height);
+    return Number.isInteger(height) && height > 0 && height <= 4320 ? height : 0;
+  };
+  const standard = [...formats.filter(avc), ...(aac ? adaptive.filter(avc) : [])].map(heightOf);
+  const standardHeight = Math.max(0, ...standard);
+  const hdHeight = Math.max(0, ...standard.filter((height) => height <= 1080));
+  const confirmed4k = adaptive.some(isAudio) && adaptive.some((track) =>
+    heightOf(track) === 2160 && /^video\/(?:mp4|webm);.*\b(?:vp0?9|av01)\b/i.test(track.mimeType || ""));
+
+  // Some web players expose the resolution ladder but no track details.
+  // Only use levels from the current player, never from an initial response.
+  const labels = current === response ? [
+    player.getAvailableQualityLevels?.(), player.getAvailableQualityLabels?.(),
+  ].flat().filter((label) => typeof label === "string") : [];
+  const playerHeights = labels.map((label) => {
+    const height = label.match(/^(?:hd)?(\d{3,4})(?:p(?:\d{2})?(?:\s+HDR)?)?$/i)?.[1];
+    if (height) return Number(height);
+    return { tiny: 144, small: 240, medium: 360, large: 480 }[label] || 0;
+  }).filter((height) => height <= 4320);
+  const offers4k = confirmed4k || playerHeights.includes(2160);
+  return {
+    standardHeight: offers4k ? hdHeight : standardHeight,
+    useHdProfile: offers4k && hdHeight > 0 && hdHeight !== standardHeight,
+    previewHeight: Math.max(0, ...playerHeights.filter((height) => !offers4k || height <= 1080)),
+    mkvHeight: offers4k ? 2160 : 0,
+    complete: confirmed4k && hdHeight >= 1080 && !response.videoDetails.isLiveContent,
+  };
 }
 
 function detectVideosOnPage(uiLanguage = "fr") {
@@ -1167,8 +1219,11 @@ function qualityLabel(height) {
 }
 
 function createVideoCard(video, index, initialQuality = "best") {
-  let downloadQuality = initialQuality;
-  const probeFormats = initialQuality === "best" && !video.frameIoOriginal && !video.drmProtected;
+  const isBestCard = initialQuality === "best";
+  const playerFormats = isBestCard && video.playerFormats;
+  let downloadQuality = playerFormats?.useHdProfile ? "hd" : initialQuality;
+  const probeFormats = isBestCard && !video.frameIoOriginal && !video.drmProtected
+    && (!playerFormats?.complete || activePage.refreshFormats);
   const card = document.createElement("article");
   card.className = "video-card";
   card.dataset.quality = initialQuality;
@@ -1177,8 +1232,13 @@ function createVideoCard(video, index, initialQuality = "best") {
   heading.className = "video-heading";
   const kind = document.createElement("span");
   kind.className = "video-kind";
+  const initialHeight = playerFormats?.standardHeight || video.height;
+  const initialLabel = initialHeight ? qualityLabel(initialHeight)
+    : playerFormats?.previewHeight ? t("upToQuality", { quality: qualityLabel(playerFormats.previewHeight) })
+    : isBestCard && video.youtubePage ? t("bestMp4")
+    : probeFormats ? t("checkingFormats") : qualityLabel(initialHeight);
   kind.textContent = video.frameIoOriginal ? t("frameIoOriginal")
-    : probeFormats && !video.height ? t("checkingFormats") : qualityLabel(video.height);
+    : initialLabel;
   const title = document.createElement("div");
   title.className = "video-title";
   title.textContent = video.label;
@@ -1269,6 +1329,10 @@ function createVideoCard(video, index, initialQuality = "best") {
     startDownload(button, settings.audioOnly ? "audio" : downloadQuality, defaultButtonLabel);
   });
 
+  let losslessCard;
+  if (playerFormats?.mkvHeight === 2160) {
+    losslessCard = createVideoCard({ ...video, height: 2160 }, index, "4k-mkv");
+  }
   if (probeFormats) {
     const slot = nextFormatProbeSlot++ % formatProbeSlots.length;
     formatProbeSlots[slot] = formatProbeSlots[slot]
@@ -1280,22 +1344,31 @@ function createVideoCard(video, index, initialQuality = "best") {
           refresh: page.refreshFormats, language: activeLanguage(),
         });
         if (!card.isConnected || page !== activePage) return;
-        const height = result.hdHeight || result.standardHeight || video.height;
-        kind.textContent = qualityLabel(height);
+        const height = result.hdHeight || result.standardHeight || initialHeight;
+        kind.textContent = height ? qualityLabel(height) : video.youtubePage ? initialLabel : qualityLabel(video.height);
         if (result.probeState === "authentication-required" && !feedback.textContent && !button.disabled) {
           feedback.textContent = t("formatsNeedSignIn");
         }
-        if (result.hdHeight && result.hdHeight !== result.standardHeight) downloadQuality = "hd";
-        if (result.mkvHeight !== 2160) return;
-        card.classList.toggle("no-standard", result.standardAvailable === false);
-        card.after(createVideoCard({ ...video, height: result.mkvHeight }, index, "4k-mkv"));
+        if (typeof result.standardAvailable === "boolean") {
+          downloadQuality = result.hdHeight && result.hdHeight !== result.standardHeight ? "hd" : initialQuality;
+        }
+        if (result.mkvHeight === 2160) {
+          card.classList.toggle("no-standard", result.standardAvailable === false);
+          if (!losslessCard) {
+            losslessCard = createVideoCard({ ...video, height: result.mkvHeight }, index, "4k-mkv");
+            card.after(losslessCard);
+          }
+        }
       })
       .catch(() => {
-        if (card.isConnected && page === activePage) kind.textContent = qualityLabel(video.height);
+        if (card.isConnected && page === activePage && !video.youtubePage) kind.textContent = qualityLabel(video.height);
       });
   }
 
-  return card;
+  if (!losslessCard) return card;
+  const cards = document.createDocumentFragment();
+  cards.append(card, losslessCard);
+  return cards;
 }
 
 async function scan({ refreshFormats = false } = {}) {
@@ -1312,9 +1385,20 @@ async function scan({ refreshFormats = false } = {}) {
     if (!tab?.id || !/^https?:/i.test(tab.url || "")) {
       throw new Error(t("chromePageUnsupported"));
     }
-    const host = new URL(tab.url).hostname;
-    const knownPlayerSite = /(^|\.)(?:youtube\.com|dailymotion\.[a-z]{2,3})$/i.test(host) || host === "youtu.be";
+    const tabUrl = new URL(tab.url);
+    const host = tabUrl.hostname;
+    const youtube = /(^|\.)youtube\.com$/i.test(host) || host === "youtu.be";
+    const youtubeId = youtube && (tabUrl.pathname === "/watch" ? tabUrl.searchParams.get("v")
+      : host === "youtu.be" ? tabUrl.pathname.split("/")[1]
+      : tabUrl.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]+)\/?$/)?.[1]);
+    const knownPlayerSite = youtube || /(^|\.)dailymotion\.[a-z]{2,3}$/i.test(host);
     const playerSite = knownPlayerSite || host === "next.frame.io";
+    const localFormats = /^[\w-]{11}$/.test(youtubeId || "") ? browserApi.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: "MAIN",
+      func: readYouTubePlayerFormats,
+      args: [youtubeId],
+    }).then(([injection]) => injection?.result).catch(() => null) : null;
     const getMonitoredMedia = () => runtimeMessage({
       type: "get_network_media", tabId: tab.id, language: activeLanguage(),
     }).catch(() => null);
@@ -1333,7 +1417,7 @@ async function scan({ refreshFormats = false } = {}) {
     } catch (_frameError) {
       if (!results) results = await detect(false);
     }
-    const monitoredResult = await monitoredMediaRequest;
+    const [monitoredResult, playerFormats] = await Promise.all([monitoredMediaRequest, localFormats]);
     if (request !== scanRequest) return;
     const mainResult = results.find((result) => result.frameId === 0)?.result;
     if (!mainResult) throw new Error(t("pageNoResponse"));
@@ -1351,6 +1435,10 @@ async function scan({ refreshFormats = false } = {}) {
       durationSeconds = Math.max(durationSeconds, Number(frame.durationSeconds) || 0);
       frame.videos.forEach((original) => {
         const video = { ...original, thumbnailFrameId: injection.frameId };
+        if (youtube && injection.frameId === 0 && video.pageFallback && !frame.drmDetected) {
+          video.youtubePage = true;
+          video.playerFormats = playerFormats;
+        }
         if (video.playerKey) {
           video.playerKey = injection.frameId !== 0 && singleEmbeddedPlayer
             ? "0:embed-0"
