@@ -14,8 +14,14 @@ const JOB_POLL_INTERVAL = 700;
 const FORMAT_CACHE_KEY = "clipFlowFormatSummaries";
 const FORMAT_CACHE_TTL = 2 * 60 * 1000;
 const FORMAT_CACHE_LIMIT = 48;
+const YOUTUBE_FORMAT_CACHE_KEY = "clipFlowYouTubeFormatSummaries";
+const YOUTUBE_FORMAT_CACHE_TTL = 24 * 60 * 60 * 1000;
+const YOUTUBE_TAB_PREFIX = "clipFlowYouTubeTab:";
+const YOUTUBE_SESSION_KEY = "clipFlowYouTubeSessionUntil";
+const YOUTUBE_SESSION_TTL = 15 * 60 * 1000;
 let networkMediaWrites = Promise.resolve();
 let formatCacheWrites = Promise.resolve();
+let warmingYouTubeFormats = false;
 const pendingFormatProbes = new Map();
 const pendingFrameIoDownloads = new Set();
 const tf1HlsRequests = new Set();
@@ -391,12 +397,15 @@ browserApi.webRequest.onHeadersReceived.addListener(
   ["responseHeaders"],
 );
 
-browserApi.tabs.onUpdated.addListener((tabId, changeInfo) => {
+browserApi.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === "loading") browserApi.storage.session.remove(networkMediaKey(tabId));
+  if (changeInfo.url && tab.active && !tab.incognito) void warmYouTubeFormats(tabId, changeInfo.url);
 });
 
 browserApi.tabs.onRemoved.addListener((tabId) => {
-  browserApi.storage.session.remove([networkMediaKey(tabId), tf1PendingKey(tabId), tf1StatusKey(tabId)]);
+  browserApi.storage.session.remove([
+    networkMediaKey(tabId), tf1PendingKey(tabId), tf1StatusKey(tabId), `${YOUTUBE_TAB_PREFIX}${tabId}`,
+  ]);
 });
 
 function normalizedWebUrl(rawUrl, errorMessage = "Adresse de vidéo invalide.") {
@@ -471,37 +480,88 @@ async function sendNativeMessage(message) {
   return response;
 }
 
-async function readFormatCache() {
-  const stored = await browserApi.storage.session.get(FORMAT_CACHE_KEY).catch(() => ({}));
-  const now = Date.now();
-  return (stored[FORMAT_CACHE_KEY] || []).filter((entry) => entry.expiresAt > now);
+function youtubeFormatId(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); } catch { return ""; }
+  if (url.protocol !== "https:" || url.username || url.password) return "";
+  let id;
+  if (url.hostname === "youtu.be") {
+    id = url.pathname.split("/")[1];
+  } else if (url.hostname === "youtube.com" || url.hostname.endsWith(".youtube.com")) {
+    id = url.pathname === "/watch" ? url.searchParams.get("v")
+      : url.pathname.match(/^\/(?:shorts|live|embed)\/([\w-]+)\/?$/)?.[1];
+  }
+  return /^[\w-]{11}$/.test(id || "") ? id : "";
 }
 
-async function probeMediaFormats(url, referer, language, refresh) {
-  const bytes = new TextEncoder().encode(JSON.stringify([url, referer]));
+async function warmYouTubeFormats(tabId, url) {
+  if (!youtubeFormatId(url) || warmingYouTubeFormats) return;
+  const key = `${YOUTUBE_TAB_PREFIX}${tabId}`;
+  try {
+    const tab = await browserApi.storage.session.get(key);
+    if (!tab[key] || warmingYouTubeFormats) return;
+    warmingYouTubeFormats = true;
+    try {
+      await probeMediaFormats(url, "", tab[key], false, { warm: true });
+    } finally {
+      warmingYouTubeFormats = false;
+    }
+  } catch { /* The popup can retry even if the background check fails. */ }
+}
+
+async function readFormatCache(storage, storageKey) {
+  const stored = await storage.get(storageKey).catch(() => ({}));
+  const now = Date.now();
+  const entries = stored[storageKey];
+  return Array.isArray(entries) ? entries.filter((entry) => entry.expiresAt > now) : [];
+}
+
+async function probeMediaFormats(url, referer, language, refresh, { warm = false, incognito = false } = {}) {
+  const videoId = referer ? "" : youtubeFormatId(url);
+  const persistent = Boolean(videoId) && !incognito;
+  const storageKey = persistent ? YOUTUBE_FORMAT_CACHE_KEY : FORMAT_CACHE_KEY;
+  const storage = persistent ? browserApi.storage.local : browserApi.storage.session;
+  const bytes = new TextEncoder().encode(JSON.stringify(persistent ? ["youtube", videoId] : [url, referer, incognito]));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (pendingFormatProbes.has(key)) return pendingFormatProbes.get(key);
+  // A prefetch without an authenticated session cannot replace an explicit request.
+  const pending = pendingFormatProbes.get(key);
+  if (pending && (warm || !pending.publicOnly)) return pending.promise;
+  const entry = { publicOnly: warm, promise: null };
   const probe = (async () => {
     if (!refresh) {
-      const cached = (await readFormatCache()).find((entry) => entry.key === key);
+      const cached = (await readFormatCache(storage, storageKey)).find((entry) => entry.key === key);
       if (cached) return cached.result;
     }
+    const session = videoId && !incognito
+      ? await browserApi.storage.session.get(YOUTUBE_SESSION_KEY).catch(() => ({})) : {};
+    const preferBrowserSession = session[YOUTUBE_SESSION_KEY] > Date.now();
+    entry.publicOnly = warm && !preferBrowserSession;
     const result = await sendNativeMessage({
       action: "probe_media_formats", url, referer, language,
-      browser: isFirefox ? "firefox" : "chrome",
+      browser: entry.publicOnly || incognito ? undefined : (isFirefox ? "firefox" : "chrome"),
+      preferBrowserSession,
     });
+    if (videoId && result.usedBrowserSession && !incognito) {
+      await browserApi.storage.session.set({ [YOUTUBE_SESSION_KEY]: Date.now() + YOUTUBE_SESSION_TTL }).catch(() => {});
+    }
     if (result.standardAvailable === true || result.mkvHeight === 2160) {
       formatCacheWrites = formatCacheWrites.then(async () => {
-        const others = (await readFormatCache()).filter((entry) => entry.key !== key);
-        const entries = [{ key, result, expiresAt: Date.now() + FORMAT_CACHE_TTL }, ...others];
-        await browserApi.storage.session.set({ [FORMAT_CACHE_KEY]: entries.slice(0, FORMAT_CACHE_LIMIT) });
+        if (pendingFormatProbes.get(key) !== entry) return;
+        const others = (await readFormatCache(storage, storageKey)).filter((entry) => entry.key !== key);
+        const has4k = result.mkvHeight === 2160 || result.standardHeight >= 2160;
+        const ttl = persistent && result.stableVideo ? (has4k ? YOUTUBE_FORMAT_CACHE_TTL : YOUTUBE_SESSION_TTL) : FORMAT_CACHE_TTL;
+        const entries = [{ key, result, expiresAt: Date.now() + ttl }, ...others];
+        await storage.set({ [storageKey]: entries.slice(0, FORMAT_CACHE_LIMIT) });
       }).catch(() => {});
       await formatCacheWrites;
     }
     return result;
-  })().finally(() => pendingFormatProbes.delete(key));
-  pendingFormatProbes.set(key, probe);
+  })().finally(() => {
+    if (pendingFormatProbes.get(key) === entry) pendingFormatProbes.delete(key);
+  });
+  entry.promise = probe;
+  pendingFormatProbes.set(key, entry);
   return probe;
 }
 
@@ -672,7 +732,12 @@ async function handleMessage(message, sender) {
     const referer = message.referer
       ? normalizedWebUrl(message.referer, backgroundText(language, "invalidReferer"))
       : "";
-    return probeMediaFormats(url, referer, language, message.refresh === true);
+    const tabId = message.tabId;
+    const incognito = message.incognito === true;
+    if (!referer && youtubeFormatId(url) && Number.isInteger(tabId) && !incognito) {
+      void browserApi.storage.session.set({ [`${YOUTUBE_TAB_PREFIX}${tabId}`]: language }).catch(() => {});
+    }
+    return probeMediaFormats(url, referer, language, message.refresh === true, { incognito });
   }
   if (message.type !== "download") {
     throw new Error(backgroundText(language, "unknownAction"));

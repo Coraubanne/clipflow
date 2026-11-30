@@ -456,6 +456,7 @@ def handle_message(message: object) -> dict[str, object]:
 
         formats = probe_media_formats(
             str(url), str(referer) if referer else None, browser=message.get("browser"),
+            prefer_browser_session=message.get("preferBrowserSession") is True,
         )
         return {"ok": True, "available": bool(formats.get("mkvHeight")), **formats}
     if action == "status":

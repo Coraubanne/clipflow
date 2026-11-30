@@ -2,6 +2,11 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.6 — 2026-11-30
+
+- Reuse confirmed YouTube resolutions when ClipFlow is reopened and prepare format results when switching videos in the same authorized tab.
+- Start the YouTube format check with the approved browser session when a recent check confirmed it was needed.
+
 ## 2.19.5 — 2026-11-30
 
 - Restore YouTube resolution and 4K detection when sign-in is required and automatic browser-session access is enabled.

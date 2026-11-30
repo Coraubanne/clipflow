@@ -134,14 +134,16 @@ class TubeSaveTests(unittest.TestCase):
     def test_youtube_format_probe_retries_with_the_authorized_browser_session(self):
         url = "https://www.youtube.com/watch?v=example"
         blocked = subprocess.CompletedProcess([], 1, "", "Sign in to confirm you’re not a bot")
-        recovered = subprocess.CompletedProcess([], 0, '{"id":"example"}', "")
+        recovered = subprocess.CompletedProcess([], 0, '{"id":"example","live_status":"not_live"}', "")
         formats = {"standardHeight": 1080, "standardAvailable": True, "mkvHeight": 2160}
         with (patch("app.yt_dlp_prefix", return_value=["yt-dlp"]),
               patch("app.ffmpeg_executable", return_value=Path("/ffmpeg")),
               patch("app.automatic_browser_session_enabled", return_value=True),
               patch("app.subprocess.run", side_effect=[blocked, recovered]) as run,
               patch("app.describe_media_formats", return_value=formats)):
-            self.assertEqual(probe_media_formats(url, browser="firefox"), formats)
+            self.assertEqual(probe_media_formats(url, browser="firefox"), {
+                **formats, "stableVideo": True, "usedBrowserSession": True,
+            })
         self.assertNotIn("--cookies-from-browser", run.call_args_list[0].args[0])
         self.assertEqual(run.call_args.args[0][-4:], ["--cookies-from-browser", "firefox", "--", url])
 
@@ -152,8 +154,25 @@ class TubeSaveTests(unittest.TestCase):
               patch("app.ffmpeg_executable", return_value=Path("/ffmpeg")),
               patch("app.automatic_browser_session_enabled", return_value=False),
               patch("app.subprocess.run", return_value=blocked) as run):
-            self.assertEqual(probe_media_formats(url, browser="chrome"), {"probeState": "authentication-required"})
+            self.assertEqual(
+                probe_media_formats(url, browser="chrome", prefer_browser_session=True),
+                {"probeState": "authentication-required"},
+            )
         self.assertEqual(run.call_count, 1)
+
+    def test_youtube_format_probe_can_start_with_a_recently_authorized_session(self):
+        url = "https://www.youtube.com/watch?v=example"
+        recovered = subprocess.CompletedProcess([], 0, '{"id":"example","live_status":"is_live"}', "")
+        with (patch("app.yt_dlp_prefix", return_value=["yt-dlp"]),
+              patch("app.ffmpeg_executable", return_value=Path("/ffmpeg")),
+              patch("app.automatic_browser_session_enabled", return_value=True),
+              patch("app.subprocess.run", return_value=recovered) as run,
+              patch("app.describe_media_formats", return_value={"standardHeight": 1080})):
+            formats = probe_media_formats(url, browser="firefox", prefer_browser_session=True)
+        self.assertEqual(run.call_count, 1)
+        self.assertIn("--cookies-from-browser", run.call_args.args[0])
+        self.assertTrue(formats["usedBrowserSession"])
+        self.assertFalse(formats["stableVideo"])
 
     def test_conversion_progress_reads_latest_ffmpeg_timestamp(self):
         with tempfile.TemporaryDirectory() as directory:

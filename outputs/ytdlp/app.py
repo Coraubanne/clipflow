@@ -926,6 +926,7 @@ def standard_video_selector(url: str, max_height: int | None = None) -> str:
 
 def probe_media_formats(
     url: str, referer: str | None = None, *, browser: str | None = None,
+    prefer_browser_session: bool = False,
 ) -> dict[str, object]:
     prefix = yt_dlp_prefix()
     ffmpeg = ffmpeg_executable()
@@ -949,25 +950,43 @@ def probe_media_formats(
             capture_output=True, text=True, timeout=12, check=False,
         )
 
+    youtube = is_youtube_url(url)
+
+    def authorized_session() -> str | None:
+        if not youtube or browser not in ("chrome", "firefox") or not automatic_browser_session_enabled():
+            return None
+        if browser == "firefox":
+            return "firefox"
+        chromium = chromium_browser()
+        return browser_cookie_source(chromium, last_used_browser_profile(chromium))
+
     try:
-        result = fetch_formats(command)
-        if result.returncode and is_youtube_url(url) and authentication_required_output(result.stderr):
-            if browser not in ("chrome", "firefox") or not automatic_browser_session_enabled():
-                return {"probeState": "authentication-required"}
-            chromium = chromium_browser() if browser == "chrome" else None
-            source = ("firefox" if browser == "firefox"
-                      else browser_cookie_source(chromium, last_used_browser_profile(chromium)))
-            if not source:
-                return {"probeState": "authentication-required"}
+        source = authorized_session() if prefer_browser_session else None
+        if source:
             result = fetch_formats(with_browser_cookies(command, source))
-            if result.returncode and authentication_required_output(result.stderr):
-                return {"probeState": "authentication-required"}
+            if result.returncode:
+                source = None
+                result = fetch_formats(command)
+        else:
+            result = fetch_formats(command)
+            if youtube and result.returncode and authentication_required_output(result.stderr):
+                source = authorized_session()
+                if source:
+                    result = fetch_formats(with_browser_cookies(command, source))
+        if youtube and result.returncode and authentication_required_output(result.stderr):
+            return {"probeState": "authentication-required"}
         info = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return {}
     if not isinstance(info, dict) or info.get("_type") not in {None, "video"}:
         return {}
-    return describe_media_formats(info, url, ffmpeg)
+    formats = describe_media_formats(info, url, ffmpeg)
+    if youtube:
+        formats.update(
+            stableVideo=info.get("live_status") in {"not_live", "was_live"},
+            usedBrowserSession=bool(source),
+        )
+    return formats
 
 
 def describe_media_formats(info: dict[str, object], url: str, ffmpeg: Path) -> dict[str, object]:

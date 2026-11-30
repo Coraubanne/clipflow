@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.5";
+const EXPECTED_EXTENSION_VERSION = "2.19.6";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -1276,6 +1276,7 @@ function createVideoCard(video, index, initialQuality = "best") {
         if (!card.isConnected || page !== activePage) return;
         const result = await runtimeMessage({
           type: "probe_media_formats", url: video.url, referer,
+          tabId: page.tabId, incognito: page.incognito,
           refresh: page.refreshFormats, language: activeLanguage(),
         });
         if (!card.isConnected || page !== activePage) return;
@@ -1401,6 +1402,7 @@ async function scan({ refreshFormats = false } = {}) {
     }));
     activePage = {
       tabId: tab.id,
+      incognito: tab.incognito === true,
       pageUrl: tab.url,
       pageTitle: mediaTitle,
       drmDetected: drmDetected || selectedVideos.some((video) => video.drmProtected),
