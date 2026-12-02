@@ -481,20 +481,31 @@ def consume_extension_requests(
     if limit <= 0:
         return requests
     try:
-        files = sorted(inbox.glob("*.json"))[:limit]
+        files = sorted(inbox.glob("*.json"))
     except OSError:
         return requests
     for path in files:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
-            requests.append(extension_request_values(payload))
-        except (OSError, ValueError, TypeError):
-            pass
-        finally:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            request = extension_request_values(payload)
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError, json.JSONDecodeError, TypeError):
+            request = None
+            invalid_request = "Demande de téléchargement invalide."
+        except ValueError as error:
+            request = None
+            invalid_request = str(error)
+        try:
+            path.unlink()
+        except OSError:
+            continue
+        if request is None:
+            write_extension_status(path.stem, "error", 0, invalid_request)
+        else:
+            requests.append(request)
+            if len(requests) == limit:
+                break
     return requests
 
 
@@ -1857,6 +1868,12 @@ class TubeSaveApp(tk.Tk):
             )
             self._reset()
         finally:
+            # A request can stay on disk while another video is downloading.
+            # Let the native host distinguish a healthy queue from a stuck app.
+            try:
+                os.utime(self.extension_inbox.parent / AGENT_LOCK_NAME)
+            except OSError:
+                pass
             self.after(400, self._poll_extension_requests)
 
     def _cancel(self) -> None:

@@ -11,6 +11,7 @@ const TF1_STATUS_PREFIX = "tubeSaveTf1Status:";
 const ACTIVE_JOB_PREFIX = "clipFlowActiveJob:";
 const TF1_PENDING_TTL = 2 * 60 * 1000;
 const JOB_POLL_INTERVAL = 700;
+const QUEUED_JOB_POLL_INTERVAL = 1800;
 const FORMAT_CACHE_KEY = "clipFlowFormatSummaries";
 const FORMAT_CACHE_TTL = 2 * 60 * 1000;
 const FORMAT_CACHE_LIMIT = 48;
@@ -62,11 +63,10 @@ async function rememberActiveJob(tabId, response, language = "fr", title = "") {
 }
 
 async function updateJobBadge(tabId, response) {
-  const badgeText = response.state === "complete"
+  const badgeText = response.state === "queued" ? "…" : response.state === "complete"
     ? "✓"
-    : response.state === "error" || response.state === "cancelled"
-      ? "!"
-      : `${Math.max(1, Math.min(99, Number(response.progress) || 1))}%`;
+    : response.state === "error" ? "!" : response.state === "cancelled" ? ""
+    : `${Math.max(1, Math.min(99, Number(response.progress) || 1))}%`;
   await browserApi.action.setBadgeText({ tabId, text: badgeText }).catch(() => {});
   await browserApi.action.setBadgeBackgroundColor({
     tabId,
@@ -88,9 +88,11 @@ function monitorActiveJob(tabId, jobId, language = "fr") {
 
   const poll = async () => {
     if (activeJobPollers.get(jobId) !== token) return;
+    let delay = JOB_POLL_INTERVAL;
     try {
       const response = await sendNativeMessage({ action: "status", jobId, language: interfaceLanguage(language) });
       await rememberJobStatus(tabId, jobId, response);
+      if (response.state === "queued") delay = QUEUED_JOB_POLL_INTERVAL;
       if (finishedJob(response)) {
         stopActiveJobMonitor(jobId);
         return;
@@ -100,7 +102,7 @@ function monitorActiveJob(tabId, jobId, language = "fr") {
       // du moteur local ou du service worker Manifest V3.
     }
     if (activeJobPollers.get(jobId) === token) {
-      token.timer = setTimeout(poll, JOB_POLL_INTERVAL);
+      token.timer = setTimeout(poll, delay);
     }
   };
   poll();
@@ -123,7 +125,9 @@ async function rememberJobStatus(tabId, jobId, response) {
     },
   });
   if (!stored[currentKey]) await browserApi.storage.session.remove(legacyKey);
-  await updateJobBadge(tabId, response);
+  const active = (await jobEntries()).map(({ job }) => job).filter((job) => job.tabId === tabId);
+  const badgeJob = active.find((job) => job.state === "running") || active.find((job) => job.state === "queued");
+  await updateJobBadge(tabId, badgeJob || response);
 }
 
 function storedJobs(stored) {
@@ -709,7 +713,9 @@ async function handleMessage(message, sender) {
     for (const storage of [browserApi.storage.session, browserApi.storage.local]) {
       if (stale.length) await storage.remove(stale.map(({ key }) => key));
     }
-    const jobs = entries.map(({ job }) => job).filter((job) => !finishedJob(job));
+    const jobs = entries.map(({ job }) => job).filter((job) => !finishedJob(job))
+      .sort((first, second) => Number(first.state === "queued") - Number(second.state === "queued")
+        || first.jobId.localeCompare(second.jobId));
     const recent = entries.map(({ job }) => job)
       .filter((job) => finishedJob(job) && job.tabId === tabId && job.updatedAt >= cutoff)
       .sort((first, second) => second.updatedAt - first.updatedAt)[0];

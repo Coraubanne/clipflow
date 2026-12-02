@@ -322,6 +322,26 @@ select {
   padding: 0 3px;
 }
 
+.progress-list {
+  margin-bottom: 8px;
+}
+
+.progress-list h2 {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+  margin: 0 0 6px 2px;
+}
+
+#download-items {
+  display: grid;
+  gap: 6px;
+  max-height: 220px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px 3px 8px;
+}
+
 .download-progress {
   align-items: center;
   background:
@@ -333,7 +353,6 @@ select {
   display: grid;
   gap: 7px 10px;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  margin-bottom: 8px;
   min-height: 68px;
   padding: 11px 12px;
 }
@@ -357,6 +376,20 @@ select {
 
 .cancel-download:hover { background: rgba(255, 255, 255, .27); }
 .cancel-download:disabled { cursor: wait; opacity: .75; }
+
+.download-progress.is-queued {
+  background: var(--surface-strong);
+  box-shadow: var(--shadow-control);
+  color: var(--text);
+  min-height: 48px;
+  padding-block: 8px;
+}
+
+.is-queued .progress-percent,
+.is-queued .progress-track { display: none; }
+.is-queued .progress-detail { color: var(--text-secondary); }
+.is-queued .cancel-download { background: var(--surface-muted); color: var(--text-secondary); }
+.is-queued .cancel-download:hover { color: var(--accent); }
 
 .progress-copy {
   display: flex;

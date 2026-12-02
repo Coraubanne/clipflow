@@ -2,6 +2,10 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.10 — 2026-12-02
+
+- Show a persistent download queue with separate progress and cancellation for each video. Waiting videos start in order as soon as the current job finishes.
+
 ## 2.19.9 — 2026-12-02
 
 - Register the installed Creator Bridge version in Premiere before removing older copies. Repair stale registrations during update checks and keep old files available while Premiere is open.

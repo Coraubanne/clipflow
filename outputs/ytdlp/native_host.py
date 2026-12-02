@@ -357,7 +357,11 @@ def app_bundle() -> Path:
 
 def launch_app_for_job(job_path: Path, bundle: Path | None = None, wait_seconds: float = 4.0) -> None:
     """Open ClipFlow and recover from a stale LaunchServices instance."""
+    from app import AGENT_LOCK_NAME
+
     app = bundle or app_bundle()
+    heartbeat = job_path.parent.parent / AGENT_LOCK_NAME
+    requested_at = time.time_ns()
 
     def launch(*options: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -374,7 +378,14 @@ def launch_app_for_job(job_path: Path, bundle: Path | None = None, wait_seconds:
         raise RuntimeError("ClipFlow n’a pas pu être ouvert.")
 
     deadline = time.monotonic() + max(0.0, wait_seconds)
-    while job_path.exists() and time.monotonic() < deadline:
+    while job_path.exists():
+        try:
+            if heartbeat.stat().st_mtime_ns >= requested_at:
+                return
+        except OSError:
+            pass
+        if time.monotonic() >= deadline:
+            break
         time.sleep(0.1)
     if not job_path.exists():
         return
@@ -402,8 +413,14 @@ def queue_download(message: dict[str, object]) -> dict[str, object]:
     try:
         launch_app_for_job(destination)
     except Exception:
-        destination.unlink(missing_ok=True)
-        raise
+        try:
+            destination.unlink()
+        except FileNotFoundError:
+            # The agent accepted the request while the launch was completing.
+            pass
+        else:
+            write_status(identifier, "error", 0, "ClipFlow n’a pas pu être ouvert.")
+            raise
     destination_path = Path(job["destination"])
     return {
         "ok": True,

@@ -69,7 +69,10 @@
       </label>
     </section>
 
-    <section id="download-progress" class="progress-list" hidden></section>
+    <section id="download-progress" class="progress-list" aria-labelledby="queue-heading" hidden>
+      <h2 id="queue-heading" data-i18n="downloadQueue">File d’attente</h2>
+      <div id="download-items"></div>
+    </section>
     <template id="progress-template">
       <article class="download-progress">
         <div class="progress-copy">

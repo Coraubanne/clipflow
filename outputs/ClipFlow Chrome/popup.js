@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.9";
+const EXPECTED_EXTENSION_VERSION = "2.19.10";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -56,7 +56,7 @@ const UI_TEXT = {
     checkingFormats: "Analyse…",
     formatsNeedSignIn: "YouTube demande une connexion pour vérifier les qualités disponibles.",
     send: "Envoi…", unavailable: "ClipFlow est indisponible.", tf1Preparing: "Préparation automatique du flux TF1…",
-    startedBackground: "Téléchargement démarré en arrière-plan.", inProgress: "En cours",
+    downloadQueue: "File d’attente", queued: "En attente", addedToQueue: "Ajouté à la file d’attente.", inProgress: "En cours",
     chromePageUnsupported: "Cette page du navigateur ne peut pas être analysée.", pageNoResponse: "La page n’a pas répondu à l’analyse.",
     hlsUnavailable: "Le flux HLS TF1 est indisponible.", drmPlayer: "Un lecteur protégé par DRM a été détecté. Son flux chiffré ne peut pas être téléchargé.",
     noVideo: "Aucune vidéo visible. Lancez la lecture quelques secondes puis relancez l’analyse.",
@@ -103,7 +103,7 @@ const UI_TEXT = {
     checkingFormats: "Checking…",
     formatsNeedSignIn: "YouTube requires sign-in to check available resolutions.",
     send: "Sending…", unavailable: "ClipFlow is unavailable.", tf1Preparing: "Automatically preparing the TF1 stream…",
-    startedBackground: "Download started in the background.", inProgress: "In progress",
+    downloadQueue: "Download queue", queued: "Queued", addedToQueue: "Added to the download queue.", inProgress: "In progress",
     chromePageUnsupported: "This browser page cannot be analyzed.", pageNoResponse: "The page did not respond to analysis.",
     hlsUnavailable: "The TF1 HLS stream is unavailable.", drmPlayer: "A DRM-protected player was detected. Its encrypted stream cannot be downloaded.",
     noVideo: "No visible video. Start playback for a few seconds, then scan again.",
@@ -129,6 +129,7 @@ const status = document.getElementById("status");
 const videos = document.getElementById("videos");
 const rescan = document.getElementById("rescan");
 const progressSection = document.getElementById("download-progress");
+const progressItems = document.getElementById("download-items");
 const progressTemplate = document.getElementById("progress-template");
 const displayedJobs = new Map();
 const checkUpdate = document.getElementById("check-update");
@@ -986,7 +987,7 @@ function showProgress(job, button = null, feedback = null) {
   }
   const view = { card, terminal: false };
   displayedJobs.set(job.jobId, view);
-  progressSection.append(card);
+  progressItems.append(card);
   progressSection.hidden = false;
 
   function render(response) {
@@ -1008,7 +1009,10 @@ function showProgress(job, button = null, feedback = null) {
       progressSection.hidden = displayedJobs.size === 0;
       return;
     }
+    const queued = response.state === "queued";
     view.terminal = terminal;
+    card.classList.toggle("is-queued", queued);
+    if (terminal) progressItems.append(card);
     const progress = complete ? 100 : Math.max(0, Math.min(99, Math.round(Number(response.progress) || 0)));
     card.classList.toggle("conversion-starting", response.phase === "conversion" && !terminal && progress === 0);
     if (complete) label.textContent = t("downloadComplete");
@@ -1017,16 +1021,17 @@ function showProgress(job, button = null, feedback = null) {
       label.textContent = job.title ? `${t("conversionStage")} · ${job.title}` : t("conversionStage");
     }
     else label.textContent = job.title || destination;
-    detail.textContent = cancellationError || response.message || t("preparing");
+    label.title = job.title || "";
+    detail.textContent = cancellationError || (queued ? t("queued") : response.message || t("preparing"));
     percent.textContent = `${progress} %`;
     fill.style.width = `${progress}%`;
     cancel.hidden = terminal || response.state === "unknown" || response.phase === "import";
     cancel.disabled = cancelRequested;
     cancel.textContent = t(cancelRequested ? "cancelling" : "cancelDownload");
 
-    if (terminal && button) {
-      button.disabled = complete;
-      button.textContent = complete ? t("complete") : t("retry");
+    if (button) {
+      button.disabled = !failed;
+      button.textContent = complete ? t("complete") : failed ? t("retry") : t(queued ? "queued" : "inProgress");
     }
     if (terminal && feedback) {
       feedback.dataset.kind = failed ? "error" : "success";
@@ -1058,7 +1063,7 @@ function showProgress(job, button = null, feedback = null) {
         type: "download_status", jobId: job.jobId, tabId: job.tabId, language: activeLanguage(),
       });
       render(response);
-      if (!terminal) setTimeout(poll, 700);
+      if (!terminal) setTimeout(poll, response.state === "queued" ? 1800 : 700);
     } catch (error) {
       detail.textContent = error.message || t("stateUnavailable");
       setTimeout(poll, 1200);
@@ -1303,9 +1308,8 @@ function createVideoCard(video, index, initialQuality = "best") {
       feedback.dataset.kind = "success";
       feedback.textContent = response.preparing
         ? t("tf1Preparing")
-        : t("startedBackground");
+        : t("addedToQueue");
       if (response.jobId) {
-        button.textContent = t("inProgress");
         showProgress({
           ...response, tabId: page.tabId, title: video.label,
           state: "queued", phase: "download", progress: 1, message: t("preparing"),

@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import struct
 import tempfile
 import time
@@ -51,6 +52,48 @@ class NativeHostTests(unittest.TestCase):
             self.assertEqual(handle_message({"action": "status", "jobId": "queued"})["state"], "cancelled")
             self.assertEqual(handle_message({"action": "status", "jobId": "other"})["state"], "queued")
             self.assertTrue((inbox / "other.json").is_file())
+
+    def test_agent_downloads_in_order_and_skips_a_cancelled_video(self):
+        from app import TubeSaveApp
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("pathlib.Path.home", return_value=Path(directory)),
+            patch("native_host.launch_app_for_job"),
+            patch("app.ensure_chrome_native_host"),
+            patch("app.ensure_native_host"),
+            patch("app.yt_dlp_prefix", return_value=["yt-dlp"]),
+            patch("app.ca_bundle", return_value="cert.pem"),
+            patch("app.ffmpeg_executable", return_value=Path("/usr/bin/ffmpeg")),
+            patch("app.chromium_browser", return_value=None),
+            patch("app.DownloadWorker") as worker,
+        ):
+            (Path(directory) / "Downloads").mkdir()
+            agent = TubeSaveApp()
+            agent.log_file = Path(directory) / "download.log"
+            agent.after = lambda delay, callback: callback() if delay == 120 else None
+            urls = [f"https://example.org/{number}.mp4" for number in range(3)]
+            jobs = [
+                handle_message({
+                    "action": "download", "url": url, "quality": "best",
+                    "destination": "downloads", "completionSound": False,
+                })["jobId"]
+                for url in urls
+            ]
+
+            def state(job):
+                return handle_message({"action": "status", "jobId": job})["state"]
+
+            agent._poll_extension_requests()
+            self.assertEqual(list(map(state, jobs)), ["running", "queued", "queued"])
+            handle_message({"action": "cancel", "jobId": jobs[1]})
+            agent._poll_extension_requests()
+            self.assertEqual(list(map(state, jobs)), ["running", "cancelled", "queued"])
+            worker.return_value.cancel.assert_not_called()
+            agent._event("finished", None)
+            agent._poll_extension_requests()
+            self.assertEqual(list(map(state, jobs)), ["complete", "cancelled", "running"])
+            self.assertEqual([call.args[0][-1] for call in worker.call_args_list], [urls[0], urls[2]])
 
     def test_validated_job_uses_selected_quality_and_downloads(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -228,6 +271,30 @@ class NativeHostTests(unittest.TestCase):
                 handle_message({"action": "sync_bridge_destination", "browser": "firefox", "destination": "downloads"})
                 self.assertFalse(handle_message({**check, "action": "install_bridge_update"})["available"])
                 run.assert_called_once()
+
+    @patch("native_host.subprocess.run")
+    def test_waiting_download_is_acknowledged_by_the_running_agent(self, run):
+        from app import AGENT_LOCK_NAME
+
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory)
+            inbox = runtime / "Inbox"
+            inbox.mkdir()
+            job = inbox / "queued.json"
+            job.write_text("{}", encoding="utf-8")
+            heartbeat = runtime / AGENT_LOCK_NAME
+            heartbeat.touch()
+            os.utime(heartbeat, ns=(1, 1))
+
+            def poll(*_args, **_kwargs):
+                heartbeat.touch()
+                run.return_value.returncode = 0
+                return run.return_value
+
+            run.side_effect = poll
+            launch_app_for_job(job, Path("/Applications/ClipFlow.app"), wait_seconds=0)
+            self.assertTrue(job.is_file())
+            run.assert_called_once()
 
     @patch("native_host.subprocess.run")
     def test_stale_app_is_recovered_with_a_fresh_instance(self, run):
