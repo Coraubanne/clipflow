@@ -2,6 +2,11 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.11 — 2026-12-02
+
+- Show waiting downloads on one line and label the 4K conversion MKV → MP4.
+- Keep download controls and Premiere settings separate for each browser profile using the same download engine. With multiple Chrome profiles, authenticated YouTube requests use the session selected in ClipFlow settings.
+
 ## 2.19.10 — 2026-12-02
 
 - Show a persistent download queue with separate progress and cancellation for each video. Waiting videos start in order as soon as the current job finishes.

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import ipaddress
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -20,6 +21,8 @@ MAX_MESSAGE_SIZE = 1024 * 1024
 QUALITY_KEYS = {"best", "audio", "1080", "720", "480", "4k-mkv", "4k-lossless", "hd", "original"}
 DESTINATION_KEYS = {"downloads", "movies", "desktop", "custom", "premiere"}
 JOB_ID_LENGTH_LIMIT = 96
+CLIENT_ID_PATTERN = re.compile(r"[a-f0-9]{32}")
+SCOPED_JOB_PATTERN = re.compile(r"[0-9]+-[a-f0-9]{32}-([a-f0-9]{32})")
 PREMIERE_STATE_MAX_AGE_SECONDS = 15
 PREMIERE_MEDIA_DIRECTORY = "Médias ClipFlow"
 PREMIERE_PLUGIN_ID = "fr.clipflow.premiere.bridge"
@@ -45,6 +48,9 @@ ENGLISH_MESSAGES = {
     "ClipFlow s’est rétabli après une erreur interne. Relancez le téléchargement.": "ClipFlow recovered from an internal error. Start the download again.",
     "Cette page ne correspond pas à une vidéo téléchargeable.": "This page does not match a downloadable video.",
     "Le dossier choisi n’est plus disponible.": "The selected folder is no longer available.",
+    "Ce téléchargement appartient à un autre profil.": "This download belongs to a different profile.",
+    "Identifiant de profil invalide.": "Invalid profile identifier.",
+    "Choisis ce profil Chrome dans Réglages → Session YouTube.": "Select this Chrome profile under Settings → YouTube session.",
     "Choisissez un dossier de destination.": "Choose a destination folder.",
     "Le projet Premiere Pro actif n’est pas encore enregistré.": "The active Premiere Pro project has not been saved yet.",
     "Premiere Pro ne répond pas. Ouvrez le panneau Creator Bridge dans Premiere.": "Premiere Pro is not responding. Open the Creator Bridge panel in Premiere.",
@@ -265,6 +271,13 @@ def validated_download_job(message: dict[str, object], home: Path | None = None)
     }
     if message.get("browser") == "firefox":
         job["browser"] = "firefox"
+    elif message.get("chromeProfile"):
+        from app import valid_chrome_profile
+
+        profile = valid_chrome_profile(message["chromeProfile"])
+        if not profile:
+            raise ValueError("Identifiant de profil invalide.")
+        job["chromeProfile"] = profile
     if premiere_project is not None:
         job["premiereProjectPath"] = str(premiere_project)
         job["premiereBridgePath"] = str(premiere_bridge)
@@ -303,6 +316,15 @@ def status_path(job_id: object, home: Path | None = None) -> Path:
     return status_directory(home) / f"{valid_job_id(job_id)}.json"
 
 
+def native_client_id(message: dict[str, object]) -> str | None:
+    client_id = message.get("clientId")
+    if client_id is None:
+        return None
+    if not isinstance(client_id, str) or not CLIENT_ID_PATTERN.fullmatch(client_id):
+        raise ValueError("Identifiant de profil invalide.")
+    return client_id
+
+
 def write_status(job_id: str, state: str, progress: int, message: str) -> None:
     directory = status_directory()
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -320,7 +342,11 @@ def write_status(job_id: str, state: str, progress: int, message: str) -> None:
 
 
 def read_status(message: dict[str, object]) -> dict[str, object]:
-    path = status_path(message.get("jobId"))
+    job_id = valid_job_id(message.get("jobId"))
+    scope = SCOPED_JOB_PATTERN.fullmatch(job_id)
+    if scope and scope[1] != native_client_id(message):
+        raise ValueError("Ce téléchargement appartient à un autre profil.")
+    path = status_path(job_id)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -398,10 +424,13 @@ def launch_app_for_job(job_path: Path, bundle: Path | None = None, wait_seconds:
 
 
 def queue_download(message: dict[str, object]) -> dict[str, object]:
+    client_id = native_client_id(message)
     job = validated_download_job(message)
     inbox = inbox_directory()
     inbox.mkdir(parents=True, exist_ok=True, mode=0o700)
     identifier = f"{time.time_ns()}-{uuid.uuid4().hex}"
+    if client_id:
+        identifier += f"-{client_id}"
     job["jobId"] = identifier
     temporary = inbox / f".{identifier}.tmp"
     destination = inbox / f"{identifier}.json"
@@ -464,16 +493,21 @@ def handle_message(message: object) -> dict[str, object]:
     language = interface_language(message)
     if action == "download":
         return queue_download(message)
+    if action == "get_chrome_profiles":
+        from app import automatic_browser_session_enabled, chrome_profiles
+
+        return {"ok": True, "profiles": chrome_profiles() if automatic_browser_session_enabled() else {}}
     if action in {"probe_4k_mkv", "probe_media_formats"}:
         url = message.get("url")
         referer = message.get("referer")
         if not is_supported_video_request_url(url) or (referer and not is_public_web_url(referer)):
             return {"ok": True, "available": False}
-        from app import probe_media_formats
+        from app import probe_media_formats, valid_chrome_profile
 
         formats = probe_media_formats(
             str(url), str(referer) if referer else None, browser=message.get("browser"),
             prefer_browser_session=message.get("preferBrowserSession") is True,
+            chrome_profile=valid_chrome_profile(message.get("chromeProfile")),
         )
         return {"ok": True, "available": bool(formats.get("mkvHeight")), **formats}
     if action == "status":
@@ -488,7 +522,9 @@ def handle_message(message: object) -> dict[str, object]:
         return latest_release()
     if action in {"sync_bridge_destination", "check_bridge_update", "install_bridge_update"}:
         browser = "firefox" if message.get("browser") == "firefox" else "chrome"
-        preference = inbox_directory().parent / f"bridge-destination-{browser}.json"
+        client_id = native_client_id(message)
+        scope = f"-{client_id}" if client_id else ""
+        preference = inbox_directory().parent / f"bridge-destination-{browser}{scope}.json"
         if action == "sync_bridge_destination":
             mode = "premiere" if message.get("destination") == "premiere" else "local"
             preference.parent.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -9,6 +9,7 @@ ClipFlow is designed as a local application.
 - When you download a video, the extension sends the selected media URL, the source page URL when needed, and the media title to the ClipFlow macOS companion. The companion contacts the source hosts needed to download the chosen media.
 - GitHub is contacted to check for public ClipFlow releases.
 - Browser-session data may be read locally when a compatible source requires authentication and the relevant authorization is available. ClipFlow does not create a permanent cookie export.
+- Each browser profile uses a local random identifier to keep download controls and Creator Bridge settings separate. If more than one Chrome profile is installed, an authorized YouTube session is used only from the profile explicitly selected in ClipFlow settings.
 - ClipFlow remembers recent YouTube format checks locally using a hashed video identifier and a summary of the available resolutions. After you open ClipFlow on YouTube, it can check the next video in the same active tab while the browser still grants access.
 - Temporary job state and logs stay on the Mac and can contain source URLs. Users should treat logs as potentially sensitive.
 

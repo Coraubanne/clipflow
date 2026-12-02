@@ -81,6 +81,8 @@ COMPLETION_SOUNDS = (
     Path("/System/Library/Sounds/Glass.aiff"),
 )
 AGENT_LOCK_NAME = "clipflow-agent.lock"
+CHROME_PROFILE_PATTERN = re.compile(r"Default|Profile [0-9]{1,6}")
+CHROME_PROFILE_REQUIRED = "Choisis ce profil Chrome dans Réglages → Session YouTube."
 
 
 @dataclass(frozen=True)
@@ -395,7 +397,9 @@ def automatic_browser_session_enabled(home: Path | None = None) -> bool:
     )
 
 
-ExtensionRequest = tuple[str, Path, str, str | None, str | None, str | None, Path | None, Path | None, bool, str]
+ExtensionRequest = tuple[
+    str, Path, str, str | None, str | None, str | None, Path | None, Path | None, bool, str, str | None,
+]
 
 
 def extension_request_values(
@@ -430,6 +434,8 @@ def extension_request_values(
     raw_job_id = request.get("jobId")
     job_id = str(raw_job_id) if isinstance(raw_job_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,96}", raw_job_id) else None
     completion_sound = request.get("completionSound", True) is not False
+    raw_chrome_profile = request.get("chromeProfile")
+    chrome_profile = valid_chrome_profile(raw_chrome_profile)
     raw_premiere_project = request.get("premiereProjectPath")
     premiere_project: Path | None = None
     premiere_bridge: Path | None = None
@@ -470,6 +476,7 @@ def extension_request_values(
         premiere_bridge,
         completion_sound,
         "firefox" if request.get("browser") == "firefox" else "chrome",
+        chrome_profile,
     )
 
 
@@ -695,6 +702,45 @@ def last_used_browser_profile(browser: Path | None, home: Path | None = None) ->
     except (OSError, ValueError, AttributeError):
         return None
     return profile if isinstance(profile, str) and "/" not in profile and ":" not in profile else None
+
+
+def valid_chrome_profile(profile: object) -> str | None:
+    return profile if isinstance(profile, str) and CHROME_PROFILE_PATTERN.fullmatch(profile) else None
+
+
+def chrome_profiles(home: Path | None = None) -> dict[str, str]:
+    root = (home or Path.home()) / "Library/Application Support/Google/Chrome"
+    try:
+        profiles = json.loads((root / "Local State").read_bytes()).get("profile", {}).get("info_cache", {})
+    except (OSError, ValueError, AttributeError):
+        profiles = {}
+    if not isinstance(profiles, dict):
+        profiles = {}
+    result = {}
+    try:
+        for folder in sorted(root.iterdir()):
+            if not valid_chrome_profile(folder.name) or folder.is_symlink() or not folder.is_dir():
+                continue
+            descriptor = profiles.get(folder.name)
+            name = descriptor.get("name") if isinstance(descriptor, dict) else None
+            result[folder.name] = name[:80] if isinstance(name, str) and name else folder.name
+    except OSError:
+        return {}
+    return result
+
+
+def chromium_session_source(browser: Path | None, profile: str | None = None, home: Path | None = None) -> str | None:
+    source = browser_cookie_source(browser)
+    if source != "chrome":
+        return browser_cookie_source(browser, last_used_browser_profile(browser, home))
+    available = chrome_profiles(home)
+    if profile:
+        return browser_cookie_source(browser, profile) if profile in available else None
+    if len(available) == 1:
+        return browser_cookie_source(browser, next(iter(available)))
+    # Native messaging does not identify the originating Chrome profile.
+    # When profiles are ambiguous, never use whichever was focused last.
+    return None
 
 
 def with_browser_cookies(command: list[str], browser_name: str) -> list[str]:
@@ -938,6 +984,7 @@ def standard_video_selector(url: str, max_height: int | None = None) -> str:
 def probe_media_formats(
     url: str, referer: str | None = None, *, browser: str | None = None,
     prefer_browser_session: bool = False,
+    chrome_profile: str | None = None,
 ) -> dict[str, object]:
     prefix = yt_dlp_prefix()
     ffmpeg = ffmpeg_executable()
@@ -968,8 +1015,7 @@ def probe_media_formats(
             return None
         if browser == "firefox":
             return "firefox"
-        chromium = chromium_browser()
-        return browser_cookie_source(chromium, last_used_browser_profile(chromium))
+        return chromium_session_source(chromium_browser(), chrome_profile)
 
     try:
         source = authorized_session() if prefer_browser_session else None
@@ -985,6 +1031,8 @@ def probe_media_formats(
                 if source:
                     result = fetch_formats(with_browser_cookies(command, source))
         if youtube and result.returncode and authentication_required_output(result.stderr):
+            if browser == "chrome" and automatic_browser_session_enabled() and len(chrome_profiles()) > 1 and not authorized_session():
+                return {"probeState": "profile-required"}
             return {"probeState": "authentication-required"}
         info = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -1541,6 +1589,7 @@ class TubeSaveApp(tk.Tk):
         self.request_profile = PROFILES[0]
         self.request_source_title: str | None = None
         self.request_browser = "chrome"
+        self.request_chrome_profile: str | None = None
         self.extension_inbox = extension_inbox()
         self.native_host_manifest = ensure_chrome_native_host()
         ensure_native_host("firefox")
@@ -1779,9 +1828,9 @@ class TubeSaveApp(tk.Tk):
         if self.request_browser == "firefox":
             cookie_source = "firefox"
         else:
-            profile_name = last_used_browser_profile(self.browser)
-            cookie_source = browser_cookie_source(self.browser, profile_name)
+            cookie_source = chromium_session_source(self.browser, self.request_chrome_profile)
         self.request_browser = "chrome"
+        self.request_chrome_profile = None
         self.last_file = None
         self.result_was_existing = False
         self.logs.clear()
@@ -1836,6 +1885,7 @@ class TubeSaveApp(tk.Tk):
                     (
                         url, destination, quality, referer, source_title, job_id,
                         premiere_project, premiere_bridge, completion_sound, self.request_browser,
+                        self.request_chrome_profile,
                     ) = self.extension_jobs.popleft()
                     self.active_job_id = job_id
                     self.active_premiere_project = premiere_project
@@ -2067,7 +2117,10 @@ class TubeSaveApp(tk.Tk):
             elif "ClipFlow 4K lossless: unsupported tracks" in details:
                 concise_error = "Les pistes de cette source ne sont pas prises en charge en 4K sans perte."
             elif authentication_required_output(details):
-                concise_error = "Connectez-vous au site dans Chrome, puis réessayez."
+                if self.worker and not self.worker.cookie_browser and self.automatic_browser_session and len(chrome_profiles()) > 1:
+                    concise_error = CHROME_PROFILE_REQUIRED
+                else:
+                    concise_error = "Connectez-vous au site dans Chrome, puis réessayez."
             else:
                 concise_error = "Le téléchargement n’a pas pu être terminé."
             write_extension_status(self.active_job_id, "error", self.current_progress, concise_error)

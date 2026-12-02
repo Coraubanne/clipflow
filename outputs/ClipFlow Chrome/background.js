@@ -9,6 +9,7 @@ const NETWORK_MEDIA_TTL = 30 * 60 * 1000;
 const TF1_PENDING_PREFIX = "tubeSaveTf1Pending:";
 const TF1_STATUS_PREFIX = "tubeSaveTf1Status:";
 const ACTIVE_JOB_PREFIX = "clipFlowActiveJob:";
+const CLIENT_ID_KEY = "clipFlowClientId";
 const TF1_PENDING_TTL = 2 * 60 * 1000;
 const JOB_POLL_INTERVAL = 700;
 const QUEUED_JOB_POLL_INTERVAL = 1800;
@@ -27,6 +28,7 @@ const pendingFormatProbes = new Map();
 const pendingFrameIoDownloads = new Set();
 const tf1HlsRequests = new Set();
 const activeJobPollers = new Map();
+let clientIdentity;
 
 function networkMediaKey(tabId) {
   return `${NETWORK_MEDIA_PREFIX}${tabId}`;
@@ -471,10 +473,30 @@ function backgroundText(language, key) {
   return messages[interfaceLanguage(language)][key];
 }
 
+function nativeClientId() {
+  clientIdentity ||= (async () => {
+    const stored = await browserApi.storage.local.get(CLIENT_ID_KEY);
+    if (/^[a-f0-9]{32}$/.test(stored[CLIENT_ID_KEY] || "")) return stored[CLIENT_ID_KEY];
+    const id = crypto.randomUUID().replaceAll("-", "");
+    await browserApi.storage.local.set({ [CLIENT_ID_KEY]: id });
+    return id;
+  })().catch((error) => {
+    clientIdentity = null;
+    throw error;
+  });
+  return clientIdentity;
+}
+
+async function selectedChromeProfile() {
+  const { tubeSaveSettings } = await browserApi.storage.local.get("tubeSaveSettings");
+  return tubeSaveSettings?.chromeProfile || "";
+}
+
 async function sendNativeMessage(message) {
   let response;
   try {
-    response = await browserApi.runtime.sendNativeMessage(NATIVE_HOST, message);
+    const clientId = await nativeClientId();
+    response = await browserApi.runtime.sendNativeMessage(NATIVE_HOST, { ...message, clientId });
   } catch {
     throw new Error(backgroundText(message.language, "engineUnavailable"));
   }
@@ -523,9 +545,13 @@ async function readFormatCache(storage, storageKey) {
 async function probeMediaFormats(url, referer, language, refresh, { warm = false, incognito = false } = {}) {
   const videoId = referer ? "" : youtubeFormatId(url);
   const persistent = Boolean(videoId) && !incognito;
+  const chromeProfile = persistent && !isFirefox ? await selectedChromeProfile() : "";
+  const sessionKey = chromeProfile ? `${YOUTUBE_SESSION_KEY}:${chromeProfile}` : YOUTUBE_SESSION_KEY;
   const storageKey = persistent ? YOUTUBE_FORMAT_CACHE_KEY : FORMAT_CACHE_KEY;
   const storage = persistent ? browserApi.storage.local : browserApi.storage.session;
-  const bytes = new TextEncoder().encode(JSON.stringify(persistent ? ["youtube", videoId] : [url, referer, incognito]));
+  const keyParts = persistent ? ["youtube", videoId] : [url, referer, incognito];
+  if (chromeProfile) keyParts.push(chromeProfile);
+  const bytes = new TextEncoder().encode(JSON.stringify(keyParts));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const key = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   // A prefetch without an authenticated session cannot replace an explicit request.
@@ -538,16 +564,17 @@ async function probeMediaFormats(url, referer, language, refresh, { warm = false
       if (cached) return cached.result;
     }
     const session = videoId && !incognito
-      ? await browserApi.storage.session.get(YOUTUBE_SESSION_KEY).catch(() => ({})) : {};
-    const preferBrowserSession = session[YOUTUBE_SESSION_KEY] > Date.now();
+      ? await browserApi.storage.session.get(sessionKey).catch(() => ({})) : {};
+    const preferBrowserSession = session[sessionKey] > Date.now();
     entry.publicOnly = warm && !preferBrowserSession;
     const result = await sendNativeMessage({
       action: "probe_media_formats", url, referer, language,
       browser: entry.publicOnly || incognito ? undefined : (isFirefox ? "firefox" : "chrome"),
       preferBrowserSession,
+      chromeProfile: entry.publicOnly ? "" : chromeProfile,
     });
     if (videoId && result.usedBrowserSession && !incognito) {
-      await browserApi.storage.session.set({ [YOUTUBE_SESSION_KEY]: Date.now() + YOUTUBE_SESSION_TTL }).catch(() => {});
+      await browserApi.storage.session.set({ [sessionKey]: Date.now() + YOUTUBE_SESSION_TTL }).catch(() => {});
     }
     if (result.standardAvailable === true || result.mkvHeight === 2160) {
       formatCacheWrites = formatCacheWrites.then(async () => {
@@ -684,6 +711,9 @@ async function handleMessage(message, sender) {
   if (message.type === "check_update") {
     return sendNativeMessage({ action: "check_update", language });
   }
+  if (message.type === "get_chrome_profiles") {
+    return isFirefox ? { ok: true, profiles: {} } : sendNativeMessage({ action: "get_chrome_profiles", language });
+  }
   if (["sync_bridge_destination", "check_bridge_update", "install_bridge_update"].includes(message.type)) {
     const { tubeSaveSettings } = await browserApi.storage.local.get("tubeSaveSettings");
     const browser = isFirefox ? "firefox" : "chrome";
@@ -724,13 +754,13 @@ async function handleMessage(message, sender) {
   if (message.type === "download_status" || message.type === "cancel_download") {
     const tabId = Number(message.tabId);
     if (!Number.isInteger(tabId) || tabId < 0) throw new Error(backgroundText(language, "invalidTab"));
+    const entries = await jobEntries();
+    const belongsToTab = entries.some(({ job }) => job.jobId === message.jobId && job.tabId === tabId);
     if (message.type === "cancel_download") {
-      const entries = await jobEntries();
-      if (!entries.some(({ job }) => job.jobId === message.jobId && job.tabId === tabId)) {
-        return { ok: true, requested: false };
-      }
+      if (!belongsToTab) return { ok: true, requested: false };
       return sendNativeMessage({ action: "cancel", jobId: message.jobId, language });
     }
+    if (!belongsToTab) throw new Error(backgroundText(language, "requestRefused"));
     return sendNativeMessage({ action: "status", jobId: message.jobId, language });
   }
   if (message.type === "probe_media_formats") {
@@ -771,6 +801,7 @@ async function handleMessage(message, sender) {
   const nativeRequest = {
     action: "download",
     browser: isFirefox ? "firefox" : "chrome",
+    chromeProfile: isFirefox ? "" : await selectedChromeProfile(),
     url,
     quality,
     completionSound: message.completionSound !== false,

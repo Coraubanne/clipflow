@@ -5,6 +5,7 @@ import struct
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +23,49 @@ from native_host import (
 
 
 class NativeHostTests(unittest.TestCase):
+    def test_chrome_profiles_share_the_queue_without_sharing_job_controls(self):
+        from app import extension_inbox
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("pathlib.Path.home", return_value=Path(directory)),
+            patch("native_host.launch_app_for_job"),
+        ):
+            clients = ["1" * 32, "2" * 32]
+            scopes = [{ "clientId": client } for client in clients]
+            requests = [
+                {**scope, "action": "download", "url": "https://example.org/shared.mp4",
+                 "chromeProfile": profile, "destination": "downloads"}
+                for scope, profile in zip(scopes, ["Default", "Profile 1"])
+            ]
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                jobs = [result["jobId"] for result in executor.map(handle_message, requests)]
+            self.assertNotEqual(*jobs)
+            self.assertEqual({path.stem for path in extension_inbox().glob("*.json")}, set(jobs))
+            for index, job in enumerate(jobs):
+                payload = json.loads((extension_inbox() / f"{job}.json").read_bytes())
+                self.assertEqual(payload["chromeProfile"], requests[index]["chromeProfile"])
+                request = {**scopes[index], "action": "status", "jobId": job}
+                self.assertEqual(handle_message(request)["state"], "queued")
+                with self.assertRaisesRegex(ValueError, "autre profil"):
+                    handle_message({**request, **scopes[1 - index]})
+                with self.assertRaisesRegex(ValueError, "autre profil"):
+                    handle_message({**request, **scopes[1 - index], "action": "cancel"})
+            self.assertTrue(handle_message({**scopes[0], "action": "cancel", "jobId": jobs[0]})["requested"])
+
+    @patch("native_host.subprocess.run")
+    def test_chrome_profiles_keep_separate_creator_bridge_preferences(self, run):
+        run.return_value.stdout = '{"ok":true,"available":true}'
+        with tempfile.TemporaryDirectory() as directory, patch("native_host.inbox_directory", return_value=Path(directory) / "inbox"):
+            first = {"clientId": "1" * 32}
+            second = {"clientId": "2" * 32}
+            handle_message({**first, "action": "sync_bridge_destination", "destination": "premiere"})
+            handle_message({**second, "action": "sync_bridge_destination", "destination": "downloads"})
+            self.assertFalse(handle_message({**second, "action": "check_bridge_update"})["available"])
+            self.assertTrue(handle_message({**first, "action": "check_bridge_update"})["available"])
+            self.assertTrue(Path(run.call_args.args[0][-1]).name.endswith(f'{first["clientId"]}.json'))
+            run.assert_called_once()
+
     def test_cancel_request_can_target_a_queued_job_but_not_a_premiere_import(self):
         from app import cancel_request_path, write_extension_status
 

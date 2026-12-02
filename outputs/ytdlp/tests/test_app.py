@@ -18,6 +18,8 @@ from app import (
     automatic_browser_session_enabled,
     authentication_required_output,
     browser_cookie_source,
+    chrome_profiles,
+    chromium_session_source,
     build_download_command,
     child_environment,
     consume_extension_requests,
@@ -778,10 +780,28 @@ class TubeSaveTests(unittest.TestCase):
         self.assertEqual(profile, "Profile 2")
         self.assertEqual(browser_cookie_source(chrome, profile), "chrome:Profile 2")
 
+    def test_chrome_cookie_source_does_not_follow_the_last_focused_profile(self):
+        chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            root = home / "Library/Application Support/Google/Chrome"
+            (root / "Default").mkdir(parents=True)
+            (root / "Local State").write_text(json.dumps({"profile": {
+                "last_used": "Profile 1",
+                "info_cache": {"Default": {"name": "Personal"}, "Profile 1": {"name": "Work"}},
+            }}))
+            self.assertEqual(chromium_session_source(chrome, home=home), "chrome:Default")
+            (root / "Profile 1").mkdir()
+            self.assertEqual(chrome_profiles(home), {"Default": "Personal", "Profile 1": "Work"})
+            self.assertIsNone(chromium_session_source(chrome, home=home))
+            self.assertEqual(chromium_session_source(chrome, "Default", home), "chrome:Default")
+            self.assertEqual(chromium_session_source(chrome, "Profile 1", home), "chrome:Profile 1")
+            self.assertIsNone(chromium_session_source(chrome, "../Elsewhere", home))
+
     def test_extension_request_sets_quality_and_destination(self):
         with tempfile.TemporaryDirectory() as directory:
             destination = Path(directory)
-            url, folder, quality, referer, source_title, job_id, premiere_project, premiere_bridge, completion_sound, browser = extension_request_values(
+            url, folder, quality, referer, source_title, job_id, premiere_project, premiere_bridge, completion_sound, browser, profile = extension_request_values(
                 {
                     "url": "https://cdn.example.com/video/master.m3u8",
                     "quality": "best",
@@ -802,6 +822,7 @@ class TubeSaveTests(unittest.TestCase):
         self.assertIsNone(premiere_bridge)
         self.assertFalse(completion_sound)
         self.assertEqual(browser, "chrome")
+        self.assertIsNone(profile)
 
     def test_extension_inbox_is_consumed(self):
         with tempfile.TemporaryDirectory() as directory:
