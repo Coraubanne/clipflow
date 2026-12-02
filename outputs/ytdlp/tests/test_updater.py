@@ -74,7 +74,7 @@ class UpdaterTests(unittest.TestCase):
             with patch("updater.plistlib.load", side_effect=read_metadata):
                 self.assertEqual(clipflow_application_installations(root, (root,)), [((2, 16, 2), active_app)])
 
-    def test_duplicate_cleanup_keeps_only_verified_latest_components(self):
+    def test_duplicate_cleanup_leaves_creator_bridge_to_its_installer(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
             applications = home / "Applications"
@@ -112,12 +112,12 @@ class UpdaterTests(unittest.TestCase):
                 app_roots=(applications,),
             )
 
-            self.assertEqual(removed, {"applications": 1, "extensions": 1, "premiere": 1})
+            self.assertEqual(removed, {"applications": 1, "extensions": 1})
             self.assertTrue(active_app.is_dir())
             self.assertFalse(old_app.exists())
             self.assertTrue(unrelated_app.is_dir())
             self.assertTrue(latest_premiere.is_dir())
-            self.assertFalse(old_premiere.exists())
+            self.assertTrue(old_premiere.is_dir())
             self.assertTrue(active_extension.is_dir())
             self.assertFalse(old_extension.exists())
 
@@ -148,9 +148,9 @@ class UpdaterTests(unittest.TestCase):
 
     def test_semantic_versions_are_strict_and_ordered(self):
         self.assertEqual(parse_semantic_version("2.9.1"), (2, 9, 1))
-        self.assertEqual(normalized_release_tag("v2.19.8"), "v2.19.8")
-        self.assertFalse(release_is_newer("v2.19.8"))
-        self.assertTrue(release_is_newer("v2.19.9"))
+        self.assertEqual(normalized_release_tag("v2.19.9"), "v2.19.9")
+        self.assertFalse(release_is_newer("v2.19.9"))
+        self.assertTrue(release_is_newer("v2.19.10"))
         self.assertTrue(release_is_newer("v3.0.0"))
         for value in ("2.9", "v2.09.1", "v2.9.1-beta", "../v2.9.2"):
             with self.assertRaises(UpdateError):
@@ -158,20 +158,20 @@ class UpdaterTests(unittest.TestCase):
 
     def test_latest_release_accepts_future_semantic_tag(self):
         payload = {
-            "tag_name": "v2.19.9",
-            "name": "ClipFlow 2.19.9",
+            "tag_name": "v2.19.10",
+            "name": "ClipFlow 2.19.10",
             "draft": False,
             "prerelease": False,
             "assets": [
-                {"id": 101, "name": "ClipFlow-complet-v2.19.9.zip"},
-                {"id": 102, "name": "ClipFlow-complet-v2.19.9.zip.sha256"},
+                {"id": 101, "name": "ClipFlow-complet-v2.19.10.zip"},
+                {"id": 102, "name": "ClipFlow-complet-v2.19.10.zip.sha256"},
             ],
         }
         with patch("updater._github_json", return_value=payload):
             result = latest_release(Path("/nonexistent"))
         self.assertTrue(result["available"])
-        self.assertEqual(result["releaseTag"], "v2.19.9")
-        self.assertEqual(result["latestVersion"], "2.19.9")
+        self.assertEqual(result["releaseTag"], "v2.19.10")
+        self.assertEqual(result["latestVersion"], "2.19.10")
         self.assertEqual(result["archiveAssetId"], 101)
 
     def test_github_token_is_read_without_exposing_configuration(self):

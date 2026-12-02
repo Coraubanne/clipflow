@@ -16,9 +16,10 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
             root = Path(directory)
             release_version = "1.2.0"
             archive = root / f"CreatorBridge-v{release_version}.zip"
+            plugin_id = "fr.clipflow.premiere.bridge"
             manifest = {
-                "id": "fr.clipflow.premiere.bridge", "version": release_version,
-                "host": {"app": "premierepro"}, "main": "index.html",
+                "id": plugin_id, "version": release_version,
+                "host": {"app": "premierepro", "minVersion": "25.6.0"}, "main": "index.html",
             }
             plugin = root / "bundled-plugin"
             plugin.mkdir()
@@ -44,15 +45,28 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
                 f"else /bin/cp '{archive}' \"$2\"; fi\n"
             )
             curl.chmod(0o700)
+            premiere_running = root / "premiere-running"
+            pgrep = root / "pgrep"
+            pgrep.write_text(f"#!/bin/zsh\n[[ -f '{premiere_running}' ]]\n")
+            pgrep.chmod(0o700)
             source = (project / "creator-bridge-update.sh").read_text()
             helper = root / "updater.sh"
-            helper.write_text(source.replace("/usr/bin/curl", str(curl)))
+            helper.write_text(source.replace("/usr/bin/curl", str(curl)).replace("/usr/bin/pgrep", str(pgrep)))
             other_helper = root / "other-updater.sh"
             shutil.copyfile(helper, other_helper)
             home = root / "home"
             install_root = home / "Library/Application Support/Adobe/UXP/Plugins/External"
             old_install = install_root / "fr.clipflow.premiere.bridge_1.1.0"
             shutil.copytree(plugin, old_install, ignore=shutil.ignore_patterns(".git*"))
+            registry = install_root.parents[1] / "PluginsInfo/v1/premierepro.json"
+            unrelated = {"pluginId": "example.other", "status": "disabled", "path": "other-plugin"}
+            registered = {
+                "pluginId": plugin_id, "path": f"$localPlugins/External/{old_install.name}",
+                "versionString": "1.1.0", "hostMinVersion": "25.6.0",
+                "status": "enabled", "name": "Creator Bridge", "type": "uxp",
+            }
+            registry.parent.mkdir(parents=True)
+            registry.write_text(json.dumps({"plugins": [unrelated, registered]}))
 
             def invoke(script, mode, version=""):
                 return subprocess.run(
@@ -63,9 +77,20 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
             self.assertTrue(json.loads(invoke(helper, "check").stdout)["available"])
             self.assertNotEqual(invoke(helper, "install", release_version).returncode, 0)
             self.assertTrue(old_install.is_dir())
+            self.assertEqual(json.loads(registry.read_text())["plugins"], [unrelated, registered])
 
             release["assets"][0]["digest"] = "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()
             metadata.write_text(json.dumps(release))
+            blocked_registry = b'{"plugins":"unexpected registry format"}'
+            registry.write_bytes(blocked_registry)
+            self.assertNotEqual(invoke(helper, "install", release_version).returncode, 0)
+            self.assertTrue(old_install.is_dir())
+            self.assertEqual(registry.read_bytes(), blocked_registry)
+            registry.write_text(json.dumps({"plugins": [unrelated, registered]}))
+            # Start the race from clean disk state after checking the interrupted update.
+            new_install = install_root / f"{plugin_id}_{release_version}"
+            shutil.rmtree(new_install)
+            premiere_running.touch()
             commands = [
                 ["/bin/zsh", str(script), "install", release_version, str(home)]
                 for script in (helper, other_helper)
@@ -75,6 +100,22 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
                 output, _ = first.communicate(timeout=15)
                 self.assertEqual(first.returncode, 0)
             self.assertEqual(sum(result["installed"] for result in map(json.loads, (output, second.stdout))), 1)
+            current_registration = {
+                **registered, "versionString": release_version,
+                "path": f"$localPlugins/External/{new_install.name}",
+            }
+            self.assertEqual(json.loads(registry.read_text())["plugins"], [unrelated, current_registration])
+            self.assertTrue(old_install.exists())
+            premiere_running.unlink()
+            # Repair the exact failure from an earlier updater. The new files
+            # are already installed and Adobe still points to a missing path.
+            shutil.rmtree(old_install)
+            registry.write_text(json.dumps({"plugins": [unrelated, registered]}))
+            repaired = invoke(other_helper, "check")
+            self.assertEqual(repaired.returncode, 0, repaired.stderr)
+            self.assertEqual(json.loads(registry.read_text())["plugins"], [unrelated, current_registration])
+            shutil.copytree(plugin, old_install)
+            self.assertEqual(invoke(other_helper, "repair").returncode, 0)
             self.assertFalse(old_install.exists())
             current = json.loads(invoke(other_helper, "check").stdout)
             self.assertEqual(current["currentVersion"], release_version)
@@ -83,3 +124,6 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
             self.assertEqual(bundled.returncode, 0, bundled.stderr)
             self.assertFalse(json.loads(bundled.stdout)["installed"])
             self.assertFalse(old_install.exists())
+            registry.unlink()
+            self.assertEqual(invoke(helper, "repair").returncode, 0)
+            self.assertEqual(json.loads(registry.read_text())["plugins"], [current_registration])

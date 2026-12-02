@@ -47,7 +47,7 @@ ENGLISH_MESSAGES = {
     "Le dossier choisi n’est plus disponible.": "The selected folder is no longer available.",
     "Choisissez un dossier de destination.": "Choose a destination folder.",
     "Le projet Premiere Pro actif n’est pas encore enregistré.": "The active Premiere Pro project has not been saved yet.",
-    "Premiere Pro ne répond pas. Rouvrez le panneau ClipFlow dans Premiere.": "Premiere Pro is not responding. Reopen the ClipFlow panel in Premiere.",
+    "Premiere Pro ne répond pas. Ouvrez le panneau Creator Bridge dans Premiere.": "Premiere Pro is not responding. Open the Creator Bridge panel in Premiere.",
     "L’extension Chrome ClipFlow installée est introuvable.": "The installed ClipFlow Chrome extension could not be found.",
     "L’application ClipFlow installée ne peut pas être mise à jour.": "The installed ClipFlow app cannot be updated.",
     "Impossible de joindre GitHub. Vérifiez la connexion Internet.": "Unable to reach GitHub. Check your internet connection.",
@@ -168,15 +168,15 @@ def active_premiere_connection(
             states.append((order, state, bridge))
     if not states:
         raise ValueError(
-            "Ouvrez un projet enregistré dans Premiere Pro et activez le module ClipFlow."
+            "Ouvrez un projet enregistré dans Premiere Pro et ouvrez le panneau Creator Bridge."
         ) from None
     _, state, bridge = max(states, key=lambda item: item[0])
     updated_at = state.get("updatedAt")
     if not isinstance(updated_at, (int, float)):
-        raise ValueError("Premiere Pro ne répond pas. Rouvrez le panneau ClipFlow dans Premiere.")
+        raise ValueError("Premiere Pro ne répond pas. Ouvrez le panneau Creator Bridge dans Premiere.")
     current = time.time() if now is None else now
     if current - (float(updated_at) / 1000.0) > PREMIERE_STATE_MAX_AGE_SECONDS:
-        raise ValueError("Premiere Pro ne répond pas. Rouvrez le panneau ClipFlow dans Premiere.")
+        raise ValueError("Premiere Pro ne répond pas. Ouvrez le panneau Creator Bridge dans Premiere.")
     raw_path = state.get("projectPath")
     if not isinstance(raw_path, str) or not raw_path or len(raw_path) > 4096:
         raise ValueError("Enregistrez d’abord le projet Premiere Pro.")

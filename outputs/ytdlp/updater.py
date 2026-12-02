@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import codecs
-import fcntl
 import hashlib
 import hmac
 import json
@@ -28,11 +27,10 @@ import certifi
 GITHUB_OWNER = "Coraubanne"
 GITHUB_REPOSITORY = "clipflow"
 CURRENT_RELEASE = 75
-CURRENT_VERSION = "2.19.8"
+CURRENT_VERSION = "2.19.9"
 APP_BUNDLE_ID = "fr.clipflow.app"
 EXTENSION_ID = "emfjpphkcgnjldilcnieaoppmfpfkhfg"
 PREMIERE_PLUGIN_ID = "fr.clipflow.premiere.bridge"
-PREMIERE_INSTALL_DIRECTORY = "Library/Application Support/Adobe/UXP/Plugins/External"
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 2 * 1024 * 1024 * 1024
 MAX_ARCHIVE_FILES = 30_000
@@ -370,53 +368,6 @@ def chrome_extension_paths(home: Path | None = None) -> list[Path]:
     return found
 
 
-def premiere_plugin_installations(home: Path | None = None) -> list[tuple[tuple[int, int, int], Path]]:
-    """Return only validated Creator Bridge/legacy ClipFlow bridge installations."""
-    root = (home or Path.home()).resolve() / PREMIERE_INSTALL_DIRECTORY
-    found: list[tuple[tuple[int, int, int], Path]] = []
-    for path in root.glob(f"{PREMIERE_PLUGIN_ID}_*"):
-        if path.is_symlink() or any(
-            not (path / name).is_file() or (path / name).is_symlink()
-            for name in ("manifest.json", "index.html", "index.js", "styles.css")
-        ):
-            continue
-        try:
-            manifest = _read_json(path / "manifest.json")
-            if manifest.get("id") != PREMIERE_PLUGIN_ID:
-                continue
-            found.append((parse_semantic_version(manifest.get("version")), path))
-        except (OSError, UpdateError):
-            continue
-    return found
-
-
-def cleanup_premiere_duplicates(user_home: Path) -> int:
-    root = user_home / PREMIERE_INSTALL_DIRECTORY
-    if not root.is_dir() or root.is_symlink():
-        return 0
-    removed = 0
-    try:
-        descriptor = os.open(root / ".creator-bridge.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-        try:
-            fcntl.lockf(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            premiere = premiere_plugin_installations(user_home)
-            if premiere:
-                _, keep = max(premiere, key=lambda item: (item[0], item[1].name))
-                for _, path in premiere:
-                    if path == keep:
-                        continue
-                    try:
-                        shutil.rmtree(path)
-                        removed += 1
-                    except OSError:
-                        pass
-        finally:
-            os.close(descriptor)
-    except OSError:
-        pass
-    return removed
-
-
 def clipflow_application_installations(
     home: Path | None = None,
     roots: tuple[Path, ...] | None = None,
@@ -486,7 +437,7 @@ def cleanup_installed_duplicates(
     """Remove only verified, obsolete ClipFlow components while keeping active copies safe."""
     user_home = (home or Path.home()).resolve()
     active_app = active_app.resolve()
-    removed = {"applications": 0, "extensions": 0, "premiere": 0}
+    removed = {"applications": 0, "extensions": 0}
 
     applications = clipflow_application_installations(user_home, app_roots)
     active_entry = next((item for item in applications if item[1].resolve() == active_app), None)
@@ -502,8 +453,6 @@ def cleanup_installed_duplicates(
                     removed["applications"] += 1
                 except OSError:
                     pass
-
-    removed["premiere"] = cleanup_premiere_duplicates(user_home)
 
     active_extensions = {path.resolve() for path in chrome_extension_paths(user_home)}
     managed_extensions = managed_extension_installations(user_home)

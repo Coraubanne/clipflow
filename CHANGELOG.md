@@ -2,6 +2,10 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.9 — 2026-12-02
+
+- Register the installed Creator Bridge version in Premiere before removing older copies. Repair stale registrations during update checks and keep old files available while Premiere is open.
+
 ## 2.19.8 — 2026-11-30
 
 - Simplify the 4K download button and show the MP4 conversion on the card.

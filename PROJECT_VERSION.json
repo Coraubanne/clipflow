@@ -1,16 +1,16 @@
 {
   "project": "ClipFlow",
-  "backup_date": "2026-11-30",
-  "release": 96,
-  "release_tag": "v2.19.8",
-  "version": "2.19.8",
-  "application_version": "2.19.8",
-  "application_build": 80,
-  "chrome_extension_version": "2.19.8",
-  "firefox_extension_version": "2.19.8",
-  "premiere_extension_version": "1.1.0",
+  "backup_date": "2026-12-02",
+  "release": 97,
+  "release_tag": "v2.19.9",
+  "version": "2.19.9",
+  "application_version": "2.19.9",
+  "application_build": 81,
+  "chrome_extension_version": "2.19.9",
+  "firefox_extension_version": "2.19.9",
+  "premiere_extension_version": "1.2.1",
   "yt_dlp_version": "2026.11.23",
   "python_version": "3.13.0",
   "platform": "macOS Apple Silicon ARM64",
-  "distribution_archive": "ClipFlow-complet-v2.19.8.zip"
+  "distribution_archive": "ClipFlow-complet-v2.19.9.zip"
 }
