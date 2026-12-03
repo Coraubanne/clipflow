@@ -25,7 +25,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
-from clipflow_platform import IS_WINDOWS, child_process_options, downloads_directory, local_app_data, runtime_directory
+from clipflow_platform import IS_WINDOWS, child_process_options, downloads_directory, local_app_data, runtime_directory, windows_update_pending
 
 if IS_WINDOWS:
     import msvcrt
@@ -2060,7 +2060,9 @@ class TubeSaveApp(tk.Tk):
             pass
         if self.worker or self.premiere_import_pending or self.extension_jobs or pending_on_disk:
             self.last_activity_at = time.monotonic()
-        elif time.monotonic() - self.last_activity_at >= self.IDLE_SHUTDOWN_SECONDS:
+        elif (IS_WINDOWS and windows_update_pending()) or (
+            time.monotonic() - self.last_activity_at >= self.IDLE_SHUTDOWN_SECONDS
+        ):
             self.tk.setvar("::clipflow_agent_running", "idle")
             return
         self.after(5000, self._idle_shutdown_check)

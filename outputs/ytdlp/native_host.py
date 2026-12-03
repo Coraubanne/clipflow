@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from clipflow_platform import IS_WINDOWS, child_process_options, downloads_directory, runtime_directory
+from clipflow_platform import IS_WINDOWS, child_process_options, downloads_directory, runtime_directory, windows_update_pending
 
 
 MAX_MESSAGE_SIZE = 1024 * 1024
@@ -57,6 +57,10 @@ ENGLISH_MESSAGES = {
     "Premiere Pro ne répond pas. Ouvrez le panneau Creator Bridge dans Premiere.": "Premiere Pro is not responding. Open the Creator Bridge panel in Premiere.",
     "L’extension Chrome ClipFlow installée est introuvable.": "The installed ClipFlow Chrome extension could not be found.",
     "L’application ClipFlow installée ne peut pas être mise à jour.": "The installed ClipFlow app cannot be updated.",
+    "Une mise à jour de ClipFlow est déjà en cours.": "A ClipFlow update is already in progress.",
+    "Attendez la fin des téléchargements avant d’installer la mise à jour.": "Wait for downloads to finish before installing the update.",
+    "La release GitHub a changé. Relancez la recherche de mise à jour.": "The GitHub release has changed. Check for updates again.",
+    "Impossible de lancer l’installateur Windows.": "Could not start the Windows installer.",
     "Impossible de joindre GitHub. Vérifiez la connexion Internet.": "Unable to reach GitHub. Check your internet connection.",
     "La mise à jour est corrompue; installation annulée.": "The update is corrupted; installation cancelled.",
 }
@@ -469,6 +473,8 @@ def queue_download(message: dict[str, object]) -> dict[str, object]:
     temporary.replace(destination)
 
     try:
+        if IS_WINDOWS and windows_update_pending():
+            raise ValueError("Une mise à jour de ClipFlow est déjà en cours.")
         launch_app_for_job(destination)
     except Exception:
         try:
@@ -561,7 +567,9 @@ def handle_message(message: object) -> dict[str, object]:
         return choose_folder(language)
     if action == "check_update":
         if IS_WINDOWS:
-            return {"ok": True, "available": False}
+            from windows_update import latest_windows_release
+
+            return latest_windows_release()
         from updater import latest_release
 
         return latest_release()
@@ -606,9 +614,19 @@ def handle_message(message: object) -> dict[str, object]:
             return json.loads(result.stdout)
         except (subprocess.SubprocessError, OSError, ValueError):
             return {"ok": False}
+    if action == "windows_update_status" and IS_WINDOWS:
+        from windows_update import windows_update_status
+
+        return windows_update_status()
     if action == "install_update":
         if IS_WINDOWS:
-            raise ValueError("Installez la mise à jour avec l’installateur Windows.")
+            from windows_update import install_windows_release
+
+            return install_windows_release(
+                message.get("releaseTag"),
+                message.get("archiveAssetId"),
+                message.get("checksumAssetId"),
+            )
         from updater import install_release
 
         response = install_release(

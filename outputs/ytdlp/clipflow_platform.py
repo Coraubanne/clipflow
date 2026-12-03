@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 IS_WINDOWS = os.name == "nt"
@@ -39,3 +40,15 @@ def child_process_options(*, new_session: bool = False) -> dict[str, int | bool]
     if IS_WINDOWS:
         return {"creationflags": subprocess.CREATE_NO_WINDOW}
     return {"start_new_session": True} if new_session else {}
+
+
+
+def windows_update_marker() -> Path:
+    return runtime_directory() / "Updates" / "installing"
+
+
+def windows_update_pending() -> bool:
+    try:
+        return time.time() - windows_update_marker().stat().st_mtime < 600
+    except FileNotFoundError:
+        return False

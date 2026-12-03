@@ -238,6 +238,45 @@ async function findUpdate(manual = false) {
   }
 }
 
+async function waitForWindowsUpdate(version) {
+  checkUpdate.disabled = true;
+  checkUpdate.textContent = t("installing");
+  updateStatus.textContent = t("installingDetail");
+  const deadline = Date.now() + 120000;
+  do {
+    // The host can briefly be unavailable while Setup replaces its files.
+    const response = await runtimeMessage({ type: "windows_update_status" }).catch(() => null);
+    if (response?.currentVersion === version) {
+      await browserApi.storage.local.remove(["clipFlowWindowsUpdate", "clipFlowUpdateCheck"]);
+      checkUpdate.textContent = t("updateComplete");
+      updateStatus.textContent = t("updateInstalled");
+      setTimeout(() => browserApi.runtime.reload(), 900);
+      return;
+    }
+    if (response && !response.pending) break;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+  } while (Date.now() < deadline);
+  await browserApi.storage.local.remove("clipFlowWindowsUpdate");
+  throw new Error(t("updateFailed"));
+}
+
+async function startUpdateCheck() {
+  if (isWindows) {
+    const { clipFlowWindowsUpdate } = await browserApi.storage.local.get("clipFlowWindowsUpdate");
+    if (clipFlowWindowsUpdate) {
+      try {
+        await waitForWindowsUpdate(clipFlowWindowsUpdate);
+      } catch (error) {
+        updateStatus.textContent = error.message;
+        checkUpdate.textContent = t("checkUpdate");
+        checkUpdate.disabled = false;
+      }
+      return;
+    }
+  }
+  await findUpdate(false);
+}
+
 async function installAvailableUpdate() {
   if (!availableUpdate) {
     await findUpdate(true);
@@ -255,6 +294,10 @@ async function installAvailableUpdate() {
       checksumAssetId: availableUpdate.checksumAssetId,
       language: activeLanguage(),
     });
+    if (response.pending) {
+      await waitForWindowsUpdate(response.version);
+      return;
+    }
     await browserApi.storage.local.remove("clipFlowUpdateCheck");
     updateStatus.textContent = activeLanguage() === "en"
       ? "ClipFlow was updated. Restart Premiere Pro if it was open."
@@ -331,7 +374,6 @@ async function loadSettings() {
   isWindows = platform?.os === "win";
   if (isWindows) {
     destination.querySelector('option[value="premiere"]').remove();
-    checkUpdate.closest(".update-option").hidden = true;
   }
   const previous = stored.tubeSaveSettings || {};
   settings = {
@@ -1647,5 +1689,5 @@ installBridgeUpdate.addEventListener("click", () => updateCreatorBridge(true));
 rescan.addEventListener("click", () => scan({ refreshFormats: true }));
 
 loadSettings()
-  .then(() => Promise.all([scan(), isWindows ? null : findUpdate(false)]))
+  .then(() => Promise.all([scan(), startUpdateCheck()]))
   .catch((error) => setStatus(error.message, "error"));

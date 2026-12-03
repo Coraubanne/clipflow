@@ -713,6 +713,9 @@ async function handleMessage(message, sender) {
   if (message.type === "check_update") {
     return sendNativeMessage({ action: "check_update", language });
   }
+  if (message.type === "windows_update_status") {
+    return sendNativeMessage({ action: "windows_update_status", language });
+  }
   if (["sync_bridge_destination", "check_bridge_update", "install_bridge_update"].includes(message.type)) {
     const { tubeSaveSettings } = await browserApi.storage.local.get("tubeSaveSettings");
     const browser = isFirefox ? "firefox" : "chrome";
@@ -723,7 +726,7 @@ async function handleMessage(message, sender) {
     return sendNativeMessage({ action: message.type, version: message.version, browser, language });
   }
   if (message.type === "install_update") {
-    return sendNativeMessage({
+    const response = await sendNativeMessage({
       action: "install_update",
       release: Number(message.release),
       releaseTag: typeof message.releaseTag === "string" ? message.releaseTag.slice(0, 32) : "",
@@ -732,6 +735,10 @@ async function handleMessage(message, sender) {
       browser: isFirefox ? "firefox" : "chrome",
       language,
     });
+    if (response.pending) {
+      await browserApi.storage.local.set({ clipFlowWindowsUpdate: response.version });
+    }
+    return response;
   }
   if (message.type === "get_active_jobs") {
     const tabId = Number(message.tabId);

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import puppeteer from "puppeteer-core";
 
@@ -27,6 +27,42 @@ try {
   ));
   assert.equal(response.ok, true);
   console.log("The installed ClipFlow extension reached its native host from Chrome.");
+
+  const update = await popup.evaluate(() => chrome.runtime.sendNativeMessage(
+    "fr.tubesave.chrome", { action: "check_update" },
+  ));
+  assert.equal(update.ok, true, JSON.stringify(update));
+  const installedVersion = JSON.parse(readFileSync(path.join(extensionPath, "manifest.json"), "utf8")).version;
+  assert.equal(update.currentVersion, installedVersion);
+  if (update.available && process.env.GITHUB_REF_TYPE !== "tag") {
+    await popup.click("#settings-toggle");
+    await popup.waitForFunction((version) => {
+      const button = document.querySelector("#check-update");
+      return !button.disabled && button.textContent.includes(version);
+    }, {}, update.latestVersion);
+    await popup.click("#check-update");
+    await popup.waitForFunction(() => {
+      const button = document.querySelector("#check-update");
+      return /(?:terminée|complete)/i.test(button.textContent);
+    }, { timeout: 180000 });
+    const deadline = Date.now() + 15000;
+    let reloaded;
+    while (Date.now() < deadline) {
+      const active = await browser.newPage();
+      try {
+        await active.goto(`chrome-extension://${extensionId}/popup.html`);
+        reloaded = await active.evaluate(() => chrome.runtime.getManifest().version);
+        if (reloaded === update.latestVersion) break;
+      } catch {
+        // The extension is temporarily unavailable while Chrome reloads it.
+      } finally {
+        await active.close();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 750));
+    }
+    assert.equal(reloaded, update.latestVersion);
+    console.log(`In-extension Windows update verified: ${installedVersion} → ${reloaded}`);
+  }
 } finally {
   await browser.close();
 }

@@ -200,6 +200,10 @@ def _download_asset(asset_id: int, target: Path, token: str, max_bytes: int) -> 
         f"https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPOSITORY}"
         f"/releases/assets/{asset_id}"
     )
+    _download_url(url, target, token, max_bytes)
+
+
+def _download_url(url: str, target: Path, token: str, max_bytes: int) -> None:
     try:
         with _opener().open(
             _request(url, token, "application/octet-stream"), timeout=60

@@ -3,6 +3,7 @@ name: ClipFlow for Windows
 on:
   push:
     branches: [codex/windows-chrome]
+    tags: ["windows-v*"]
   workflow_dispatch:
 
 permissions:
@@ -34,7 +35,19 @@ jobs:
           python -m PyInstaller --clean --noconfirm --distpath build/windows/app --workpath build/windows/work outputs/ytdlp/TubeSave.spec
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Invoke-WebRequest https://raw.githubusercontent.com/denoland/deno/v2.9.8/LICENSE.md -OutFile build/windows/Deno-LICENSE.txt
-          $env:CLIPFLOW_VERSION = $project.version
+          $version = $project.version
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            if ($env:GITHUB_REF_NAME -notmatch '^windows-v((0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$') {
+              throw "Use a tag of the form windows-v2.19.14."
+            }
+            $version = $Matches[1]
+          }
+          $env:CLIPFLOW_VERSION = $version
+          Copy-Item "outputs/ClipFlow Chrome" build/windows/Chrome -Recurse
+          $manifest = Get-Content build/windows/Chrome/manifest.json | ConvertFrom-Json
+          $manifest.version = $version
+          $manifest | ConvertTo-Json -Depth 20 | Set-Content build/windows/Chrome/manifest.json -Encoding utf8NoBOM
+          Set-Content build/windows/installed-version.txt -Value $version -NoNewline -Encoding ascii
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           & $iscc scripts/windows/ClipFlow.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -49,8 +62,40 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item scripts/windows/test_chrome.mjs build/windows/qa
           node build/windows/qa/test_chrome.mjs
+      - name: Save installer checksum
+        run: |
+          $file = Get-Item build/windows/ClipFlow-Windows-x64-Setup.exe
+          $hash = (Get-FileHash $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content "$($file.FullName).sha256" -Value "$hash  $($file.Name)" -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: ClipFlow-Windows-x64
-          path: build/windows/ClipFlow-Windows-x64-Setup.exe
+          path: |
+            build/windows/ClipFlow-Windows-x64-Setup.exe
+            build/windows/ClipFlow-Windows-x64-Setup.exe.sha256
           if-no-files-found: error
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: installer
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ClipFlow-Windows-x64
+      - name: Publish the Windows release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          version="${GITHUB_REF_NAME#windows-v}"
+          gh release create "$GITHUB_REF_NAME" \
+            ClipFlow-Windows-x64-Setup.exe ClipFlow-Windows-x64-Setup.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
+            --title "ClipFlow for Windows $version" \
+            --notes "Windows 11 x64 · Chrome. Run the setup once and load the Chrome extension. Future updates are available from the extension's settings. See [the Windows installation guide](https://github.com/Coraubanne/clipflow/blob/$GITHUB_REF_NAME/docs/windows.md)."
