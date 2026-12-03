@@ -153,7 +153,6 @@ main { padding: 0 9px 9px; }
 }
 
 .settings-panel[hidden] { display: none; }
-#chrome-profile-setting[hidden] { display: none; }
 
 body.settings-open .quick-options,
 body.settings-open .progress-list,

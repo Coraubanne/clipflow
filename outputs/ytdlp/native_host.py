@@ -50,7 +50,6 @@ ENGLISH_MESSAGES = {
     "Le dossier choisi n’est plus disponible.": "The selected folder is no longer available.",
     "Ce téléchargement appartient à un autre profil.": "This download belongs to a different profile.",
     "Identifiant de profil invalide.": "Invalid profile identifier.",
-    "Choisis ce profil Chrome dans Réglages → Session YouTube.": "Select this Chrome profile under Settings → YouTube session.",
     "Choisissez un dossier de destination.": "Choose a destination folder.",
     "Le projet Premiere Pro actif n’est pas encore enregistré.": "The active Premiere Pro project has not been saved yet.",
     "Premiere Pro ne répond pas. Ouvrez le panneau Creator Bridge dans Premiere.": "Premiere Pro is not responding. Open the Creator Bridge panel in Premiere.",
@@ -271,13 +270,20 @@ def validated_download_job(message: dict[str, object], home: Path | None = None)
     }
     if message.get("browser") == "firefox":
         job["browser"] = "firefox"
-    elif message.get("chromeProfile"):
-        from app import valid_chrome_profile
+    else:
+        from app import automatic_browser_session_enabled, chromium_browser, is_youtube_url, resolved_chrome_profile, valid_chrome_profile
 
-        profile = valid_chrome_profile(message["chromeProfile"])
-        if not profile:
-            raise ValueError("Identifiant de profil invalide.")
-        job["chromeProfile"] = profile
+        requested_profile = message.get("chromeProfile")
+        if requested_profile:
+            profile = valid_chrome_profile(requested_profile)
+            if not profile:
+                raise ValueError("Identifiant de profil invalide.")
+            job["chromeProfile"] = profile
+        elif is_youtube_url(str(url)) and automatic_browser_session_enabled(home):
+            profile = resolved_chrome_profile(chromium_browser(), home=home)
+            if profile:
+                # The browser can switch profiles while this download waits in the queue.
+                job["chromeProfile"] = profile
     if premiere_project is not None:
         job["premiereProjectPath"] = str(premiere_project)
         job["premiereBridgePath"] = str(premiere_bridge)
@@ -493,10 +499,6 @@ def handle_message(message: object) -> dict[str, object]:
     language = interface_language(message)
     if action == "download":
         return queue_download(message)
-    if action == "get_chrome_profiles":
-        from app import automatic_browser_session_enabled, chrome_profiles
-
-        return {"ok": True, "profiles": chrome_profiles() if automatic_browser_session_enabled() else {}}
     if action in {"probe_4k_mkv", "probe_media_formats"}:
         url = message.get("url")
         referer = message.get("referer")

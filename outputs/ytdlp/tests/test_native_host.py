@@ -155,6 +155,32 @@ class NativeHostTests(unittest.TestCase):
         self.assertEqual(job["destination"], str(home.resolve() / "Downloads"))
         self.assertFalse(job["completionSound"])
 
+    def test_youtube_job_keeps_the_automatic_chrome_profile_chosen_before_queueing(self):
+        from app import chromium_session_source
+
+        chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        request = {"url": "https://www.youtube.com/watch?v=abcdefghijk", "destination": "downloads"}
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("app.chromium_browser", return_value=chrome),
+            patch("app.automatic_browser_session_enabled", return_value=True),
+        ):
+            home = Path(directory)
+            root = home / "Library/Application Support/Google/Chrome"
+            (root / "Default").mkdir(parents=True)
+            (root / "Profile 1").mkdir()
+            state = root / "Local State"
+            state.write_text('{"profile": {"last_used": "Profile 1"}}')
+            job = validated_download_job(request, home)
+            self.assertEqual(job["chromeProfile"], "Profile 1")
+            state.write_text('{"profile": {"last_used": "Default"}}')
+            self.assertEqual(chromium_session_source(chrome, job["chromeProfile"], home), "chrome:Profile 1")
+            self.assertEqual(validated_download_job(request, home)["chromeProfile"], "Default")
+            self.assertEqual(
+                validated_download_job({**request, "chromeProfile": "Profile 1"}, home)["chromeProfile"],
+                "Profile 1",
+            )
+
     def test_original_profile_restricts_frame_io_source_and_referer(self):
         message = {
             "url": "https://assets.frame.io/video.mp4?Signature=example",

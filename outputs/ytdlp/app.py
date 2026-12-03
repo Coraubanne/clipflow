@@ -82,7 +82,6 @@ COMPLETION_SOUNDS = (
 )
 AGENT_LOCK_NAME = "clipflow-agent.lock"
 CHROME_PROFILE_PATTERN = re.compile(r"Default|Profile [0-9]{1,6}")
-CHROME_PROFILE_REQUIRED = "Choisis ce profil Chrome dans Réglages → Session YouTube."
 
 
 @dataclass(frozen=True)
@@ -708,39 +707,35 @@ def valid_chrome_profile(profile: object) -> str | None:
     return profile if isinstance(profile, str) and CHROME_PROFILE_PATTERN.fullmatch(profile) else None
 
 
-def chrome_profiles(home: Path | None = None) -> dict[str, str]:
+def resolved_chrome_profile(
+    browser: Path | None, profile: str | None = None, home: Path | None = None,
+) -> str | None:
+    if browser_cookie_source(browser) != "chrome":
+        return None
     root = (home or Path.home()) / "Library/Application Support/Google/Chrome"
+    preferred = profile or last_used_browser_profile(browser, home)
+    if valid_chrome_profile(preferred):
+        folder = root / preferred
+        if folder.is_dir() and not folder.is_symlink():
+            return preferred
+    if profile:
+        return None
     try:
-        profiles = json.loads((root / "Local State").read_bytes()).get("profile", {}).get("info_cache", {})
-    except (OSError, ValueError, AttributeError):
-        profiles = {}
-    if not isinstance(profiles, dict):
-        profiles = {}
-    result = {}
-    try:
-        for folder in sorted(root.iterdir()):
-            if not valid_chrome_profile(folder.name) or folder.is_symlink() or not folder.is_dir():
-                continue
-            descriptor = profiles.get(folder.name)
-            name = descriptor.get("name") if isinstance(descriptor, dict) else None
-            result[folder.name] = name[:80] if isinstance(name, str) and name else folder.name
+        profiles = [
+            folder.name for folder in root.iterdir()
+            if valid_chrome_profile(folder.name) and not folder.is_symlink() and folder.is_dir()
+        ]
     except OSError:
-        return {}
-    return result
+        return None
+    return profiles[0] if len(profiles) == 1 else None
 
 
 def chromium_session_source(browser: Path | None, profile: str | None = None, home: Path | None = None) -> str | None:
     source = browser_cookie_source(browser)
     if source != "chrome":
         return browser_cookie_source(browser, last_used_browser_profile(browser, home))
-    available = chrome_profiles(home)
-    if profile:
-        return browser_cookie_source(browser, profile) if profile in available else None
-    if len(available) == 1:
-        return browser_cookie_source(browser, next(iter(available)))
-    # Native messaging does not identify the originating Chrome profile.
-    # When profiles are ambiguous, never use whichever was focused last.
-    return None
+    selected = resolved_chrome_profile(browser, profile, home)
+    return browser_cookie_source(browser, selected) if selected else None
 
 
 def with_browser_cookies(command: list[str], browser_name: str) -> list[str]:
@@ -1031,8 +1026,6 @@ def probe_media_formats(
                 if source:
                     result = fetch_formats(with_browser_cookies(command, source))
         if youtube and result.returncode and authentication_required_output(result.stderr):
-            if browser == "chrome" and automatic_browser_session_enabled() and len(chrome_profiles()) > 1 and not authorized_session():
-                return {"probeState": "profile-required"}
             return {"probeState": "authentication-required"}
         info = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -2117,10 +2110,7 @@ class TubeSaveApp(tk.Tk):
             elif "ClipFlow 4K lossless: unsupported tracks" in details:
                 concise_error = "Les pistes de cette source ne sont pas prises en charge en 4K sans perte."
             elif authentication_required_output(details):
-                if self.worker and not self.worker.cookie_browser and self.automatic_browser_session and len(chrome_profiles()) > 1:
-                    concise_error = CHROME_PROFILE_REQUIRED
-                else:
-                    concise_error = "Connectez-vous au site dans Chrome, puis réessayez."
+                concise_error = "Connectez-vous au site dans Chrome, puis réessayez."
             else:
                 concise_error = "Le téléchargement n’a pas pu être terminé."
             write_extension_status(self.active_job_id, "error", self.current_progress, concise_error)

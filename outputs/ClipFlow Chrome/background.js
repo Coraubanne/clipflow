@@ -711,9 +711,6 @@ async function handleMessage(message, sender) {
   if (message.type === "check_update") {
     return sendNativeMessage({ action: "check_update", language });
   }
-  if (message.type === "get_chrome_profiles") {
-    return isFirefox ? { ok: true, profiles: {} } : sendNativeMessage({ action: "get_chrome_profiles", language });
-  }
   if (["sync_bridge_destination", "check_bridge_update", "install_bridge_update"].includes(message.type)) {
     const { tubeSaveSettings } = await browserApi.storage.local.get("tubeSaveSettings");
     const browser = isFirefox ? "firefox" : "chrome";

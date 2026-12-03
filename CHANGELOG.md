@@ -2,6 +2,10 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.12 — 2026-12-03
+
+- Remove the YouTube session selector and use the saved Chrome profile automatically. For unconfigured profiles, capture the last active Chrome profile when adding a YouTube download.
+
 ## 2.19.11 — 2026-12-02
 
 - Show waiting downloads on one line and label the 4K conversion MKV → MP4.

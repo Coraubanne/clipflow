@@ -18,7 +18,6 @@ from app import (
     automatic_browser_session_enabled,
     authentication_required_output,
     browser_cookie_source,
-    chrome_profiles,
     chromium_session_source,
     build_download_command,
     child_environment,
@@ -780,7 +779,7 @@ class TubeSaveTests(unittest.TestCase):
         self.assertEqual(profile, "Profile 2")
         self.assertEqual(browser_cookie_source(chrome, profile), "chrome:Profile 2")
 
-    def test_chrome_cookie_source_does_not_follow_the_last_focused_profile(self):
+    def test_chrome_cookie_source_prefers_the_saved_profile(self):
         chrome = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
@@ -792,8 +791,7 @@ class TubeSaveTests(unittest.TestCase):
             }}))
             self.assertEqual(chromium_session_source(chrome, home=home), "chrome:Default")
             (root / "Profile 1").mkdir()
-            self.assertEqual(chrome_profiles(home), {"Default": "Personal", "Profile 1": "Work"})
-            self.assertIsNone(chromium_session_source(chrome, home=home))
+            self.assertEqual(chromium_session_source(chrome, home=home), "chrome:Profile 1")
             self.assertEqual(chromium_session_source(chrome, "Default", home), "chrome:Default")
             self.assertEqual(chromium_session_source(chrome, "Profile 1", home), "chrome:Profile 1")
             self.assertIsNone(chromium_session_source(chrome, "../Elsewhere", home))

@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.11";
+const EXPECTED_EXTENSION_VERSION = "2.19.12";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -56,8 +56,6 @@ const UI_TEXT = {
     bestMp4: "Meilleur MP4", upToQuality: "Jusqu’à {quality}",
     checkingFormats: "Analyse…",
     formatsNeedSignIn: "YouTube demande une connexion pour vérifier les qualités disponibles.",
-    formatsNeedChromeProfile: "Choisis ce profil Chrome dans Réglages → Session YouTube.",
-    youtubeSession: "Session YouTube", chooseChromeProfile: "Choisir un profil Chrome",
     send: "Envoi…", unavailable: "ClipFlow est indisponible.", tf1Preparing: "Préparation automatique du flux TF1…",
     downloadQueue: "File d’attente", queued: "En attente", addedToQueue: "Ajouté à la file d’attente.", inProgress: "En cours",
     chromePageUnsupported: "Cette page du navigateur ne peut pas être analysée.", pageNoResponse: "La page n’a pas répondu à l’analyse.",
@@ -105,8 +103,6 @@ const UI_TEXT = {
     bestMp4: "Best MP4", upToQuality: "Up to {quality}",
     checkingFormats: "Checking…",
     formatsNeedSignIn: "YouTube requires sign-in to check available resolutions.",
-    formatsNeedChromeProfile: "Select this Chrome profile under Settings → YouTube session.",
-    youtubeSession: "YouTube session", chooseChromeProfile: "Choose a Chrome profile",
     send: "Sending…", unavailable: "ClipFlow is unavailable.", tf1Preparing: "Automatically preparing the TF1 stream…",
     downloadQueue: "Download queue", queued: "Queued", addedToQueue: "Added to the download queue.", inProgress: "In progress",
     chromePageUnsupported: "This browser page cannot be analyzed.", pageNoResponse: "The page did not respond to analysis.",
@@ -127,8 +123,6 @@ const audioOnly = document.getElementById("audio-only");
 const completionSound = document.getElementById("completion-sound");
 const language = document.getElementById("language");
 const destination = document.getElementById("destination");
-const chromeProfile = document.getElementById("chrome-profile");
-const chromeProfileSetting = document.getElementById("chrome-profile-setting");
 const settingsToggle = document.getElementById("settings-toggle");
 const settingsPanel = document.getElementById("settings-panel");
 const pageTitle = document.getElementById("page-title");
@@ -310,27 +304,6 @@ function setSettingsOpen(open) {
   document.body.classList.toggle("settings-open", open);
   settingsToggle.setAttribute("aria-expanded", String(open));
   settingsToggle.setAttribute("aria-label", open ? t("closeSettings") : t("openSettings"));
-  if (open && !isFirefox) void loadChromeProfiles();
-}
-
-async function loadChromeProfiles() {
-  const result = await runtimeMessage({ type: "get_chrome_profiles", language: activeLanguage() }).catch(() => null);
-  const profiles = Object.entries(result?.profiles || {});
-  chromeProfileSetting.hidden = profiles.length < 2;
-  if (chromeProfileSetting.hidden) return;
-  const placeholder = document.createElement("option");
-  placeholder.value = "";
-  placeholder.dataset.i18n = "chooseChromeProfile";
-  placeholder.textContent = t("chooseChromeProfile");
-  chromeProfile.replaceChildren(placeholder);
-  for (const [id, name] of profiles) {
-    const option = document.createElement("option");
-    option.value = id;
-    option.textContent = profiles.some(([otherId, otherName]) => otherId !== id && otherName === name)
-      ? `${name} · ${id}` : name;
-    chromeProfile.append(option);
-  }
-  chromeProfile.value = Object.hasOwn(result.profiles, settings.chromeProfile) ? settings.chromeProfile : "";
 }
 
 async function saveSettings() {
@@ -1386,8 +1359,8 @@ function createVideoCard(video, index, initialQuality = "best") {
         if (!card.isConnected || page !== activePage) return;
         const height = result.hdHeight || result.standardHeight || initialHeight;
         kind.textContent = height ? qualityLabel(height) : video.youtubePage ? initialLabel : qualityLabel(video.height);
-        if (["profile-required", "authentication-required"].includes(result.probeState) && !feedback.textContent && !button.disabled) {
-          feedback.textContent = t(result.probeState === "profile-required" ? "formatsNeedChromeProfile" : "formatsNeedSignIn");
+        if (result.probeState === "authentication-required" && !feedback.textContent && !button.disabled) {
+          feedback.textContent = t("formatsNeedSignIn");
         }
         if (typeof result.standardAvailable === "boolean") {
           downloadQuality = result.hdHeight && result.hdHeight !== result.standardHeight ? "hd" : initialQuality;
@@ -1574,12 +1547,6 @@ audioOnly.addEventListener("change", async () => {
 completionSound.addEventListener("change", async () => {
   settings.completionSound = completionSound.checked;
   await saveSettings();
-});
-
-chromeProfile.addEventListener("change", async () => {
-  settings.chromeProfile = chromeProfile.value;
-  await saveSettings();
-  void scan();
 });
 
 language.addEventListener("change", async () => {
