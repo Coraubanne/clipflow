@@ -40,6 +40,11 @@ try {
       const button = document.querySelector("#check-update");
       return !button.disabled && button.textContent.includes(version);
     }, {}, update.latestVersion);
+    await popup.select("#language", "en");
+    await popup.waitForFunction(async () => {
+      const { tubeSaveSettings } = await chrome.storage.local.get("tubeSaveSettings");
+      return tubeSaveSettings?.language === "en";
+    });
     await popup.click("#check-update");
     await popup.waitForFunction(() => {
       const button = document.querySelector("#check-update");
@@ -54,8 +59,18 @@ try {
       try {
         await active.goto(`chrome-extension://${extensionId}/popup.html`);
         reloaded = await active.evaluate(() => chrome.runtime.getManifest().version);
-        if (reloaded === update.latestVersion) break;
-      } catch {
+        if (reloaded === update.latestVersion) {
+          const state = await active.evaluate(async () => ({
+            language: (await chrome.storage.local.get("tubeSaveSettings")).tubeSaveSettings?.language,
+            update: await chrome.runtime.sendNativeMessage("fr.tubesave.chrome", { action: "check_update" }),
+          }));
+          assert.equal(state.language, "en", JSON.stringify(state));
+          assert.equal(state.update.currentVersion, reloaded, JSON.stringify(state));
+          assert.equal(state.update.available, false, JSON.stringify(state));
+          break;
+        }
+      } catch (error) {
+        if (error.code === "ERR_ASSERTION") throw error;
         // The extension is temporarily unavailable while Chrome reloads it.
       } finally {
         await active.close();
