@@ -52,13 +52,24 @@ try {
     }, { timeout: 180000 });
     const result = await popup.$eval("#update-status", (status) => status.textContent);
     assert.match(result, /(?:installée|installed)/i, result);
-    const deadline = Date.now() + 15000;
+    const manifestOnDisk = JSON.parse(readFileSync(path.join(extensionPath, "manifest.json"), "utf8"));
+    assert.equal(manifestOnDisk.version, update.latestVersion);
+    console.log(`Native installer wrote Chrome extension ${manifestOnDisk.version}.`);
+
+    // Leave the popup in the foreground until Chrome restarts the extension.
+    const reloadDeadline = Date.now() + 6000;
+    while (!popup.isClosed() && Date.now() < reloadDeadline) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    const deadline = Date.now() + 30000;
     let reloaded;
+    let observation = "The extension did not reopen.";
     while (Date.now() < deadline) {
       const active = await browser.newPage();
       try {
-        await active.goto(`chrome-extension://${extensionId}/popup.html`);
+        await active.goto(`chrome-extension://${extensionId}/popup.html`, { timeout: 5000 });
         const version = await active.evaluate(() => chrome.runtime.getManifest().version);
+        observation = `Chrome reported extension version ${version}.`;
         if (version === update.latestVersion) {
           const state = await active.evaluate(async () => ({
             language: (await chrome.storage.local.get("tubeSaveSettings")).tubeSaveSettings?.language,
@@ -72,7 +83,7 @@ try {
         }
       } catch (error) {
         if (error.code === "ERR_ASSERTION") throw error;
-        // The extension is temporarily unavailable while Chrome reloads it.
+        observation = error.message;
       } finally {
         if (!active.isClosed()) {
           await active.close().catch((error) => {
@@ -82,7 +93,7 @@ try {
       }
       await new Promise((resolve) => setTimeout(resolve, 750));
     }
-    assert.equal(reloaded, update.latestVersion);
+    assert.equal(reloaded, update.latestVersion, observation);
     console.log(`In-extension Windows update verified: ${installedVersion} → ${reloaded}`);
   }
 } finally {
