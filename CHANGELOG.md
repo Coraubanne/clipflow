@@ -2,6 +2,10 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.13 — 2026-12-03
+
+- Read the final video's resolution and show it in the extension. Flag downloads below the advertised resolution and label the 4K download and MKV-to-MP4 conversion phases separately.
+
 ## 2.19.12 — 2026-12-03
 
 - Remove the YouTube session selector and use the saved Chrome profile automatically. For unconfigured profiles, capture the last active Chrome profile when adding a YouTube download.

@@ -366,6 +366,7 @@ def read_status(message: dict[str, object]) -> dict[str, object]:
         "state": str(payload.get("state", "unknown")),
         "phase": str(payload.get("phase", "download")),
         "progress": max(0, min(100, int(payload.get("progress", 0)))),
+        "actualHeight": payload.get("actualHeight"),
         "message": localized_message(payload.get("message", ""), interface_language(message))[:500],
         "updatedAt": int(payload.get("updatedAt", 0)),
     }

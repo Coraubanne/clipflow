@@ -134,9 +134,10 @@ class NativeHostTests(unittest.TestCase):
             agent._poll_extension_requests()
             self.assertEqual(list(map(state, jobs)), ["running", "cancelled", "queued"])
             worker.return_value.cancel.assert_not_called()
-            agent._event("finished", None)
+            agent._event("finished", 720)
             agent._poll_extension_requests()
             self.assertEqual(list(map(state, jobs)), ["complete", "cancelled", "running"])
+            self.assertEqual(handle_message({"action": "status", "jobId": jobs[0]})["actualHeight"], 720)
             self.assertEqual([call.args[0][-1] for call in worker.call_args_list], [urls[0], urls[2]])
 
     def test_validated_job_uses_selected_quality_and_downloads(self):

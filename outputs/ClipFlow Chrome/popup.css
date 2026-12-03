@@ -432,6 +432,15 @@ select {
   white-space: nowrap;
 }
 
+.download-progress .progress-quality {
+  color: #fff;
+  font-weight: 650;
+}
+
+.download-progress .progress-quality[data-kind="warning"] {
+  color: #fff1bd;
+}
+
 .download-progress strong {
   flex: none;
   font-size: 21px;

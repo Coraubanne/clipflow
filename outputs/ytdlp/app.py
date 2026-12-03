@@ -327,6 +327,7 @@ def write_extension_status(
     home: Path | None = None,
     *,
     phase: str = "download",
+    actual_height: int | None = None,
 ) -> None:
     if not job_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", job_id):
         return
@@ -342,6 +343,8 @@ def write_extension_status(
             "message": str(message)[:500],
             "updatedAt": int(time.time() * 1000),
         }
+        if actual_height:
+            payload["actualHeight"] = actual_height
         temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         os.chmod(temporary, 0o600)
         temporary.replace(target)
@@ -1253,6 +1256,7 @@ class DownloadWorker:
         self._conversion_report: Path | None = None
         self._conversion_output: Path | None = None
         self._conversion_duration = 0.0
+        self._result_file: Path | None = None
 
     def start(self) -> None:
         threading.Thread(target=self._run, daemon=True).start()
@@ -1305,7 +1309,11 @@ class DownloadWorker:
                 if self.cancelled:
                     break
                 if return_code == 0:
-                    self.events.put(("finished", None))
+                    actual_height = None
+                    if self._result_file and "--extract-audio" not in self.command and "--ffmpeg-location" in self.command:
+                        ffmpeg = self.command[self.command.index("--ffmpeg-location") + 1]
+                        actual_height = final_video_height(ffmpeg, self._result_file)
+                    self.events.put(("finished", actual_height))
                     return
                 if quality_unavailable and self.youtube_hd_guard and not quality_fallback_used:
                     if quality_retries < 2:
@@ -1374,6 +1382,7 @@ class DownloadWorker:
         self._download_component = 0
         self._conversion_duration = 0.0
         self._conversion_output = None
+        self._result_file = None
         if self._conversion_report:
             self._conversion_report.unlink(missing_ok=True)
         self.events.put(("phase", "Connexion au site vidéo…"))
@@ -1427,8 +1436,12 @@ class DownloadWorker:
                         pass
                 self.events.put(("format", parts[:4]))
             elif line.startswith("[done]"):
-                self.events.put(("file", line.removeprefix("[done]").strip()))
+                final_path = line.removeprefix("[done]").strip()
+                if final_path:
+                    self._result_file = Path(final_path)
+                    self.events.put(("file", final_path))
             elif existing := already_downloaded_path(line):
+                self._result_file = existing
                 self.events.put(("file", str(existing)))
                 self.events.put(("existing", str(existing)))
             elif line:
@@ -1489,6 +1502,35 @@ class DownloadWorker:
             source = output.with_suffix(f".{match[1]}")
         ffmpeg = self.command[self.command.index("--ffmpeg-location") + 1]
         self._conversion_duration = media_duration(ffmpeg, source)
+
+
+def final_video_height(ffmpeg: str, output: Path) -> int | None:
+    try:
+        if not output.is_absolute() or not output.is_file():
+            return None
+        # Uppercase V excludes cover art and video thumbnails.
+        result = subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-nostdin", "-protocol_whitelist", "file", "-i", str(output),
+                "-map", "0:V:0", "-map_metadata", "-1", "-c:v", "copy", "-frames:v", "0", "-f", "null", "-",
+            ],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=4, check=False,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    # Read the mapped stream description. Stream copy with zero frames keeps
+    # the original dimensions and does not produce a file.
+    _, output_header, output_info = result.stderr.rpartition("Output #0, null,")
+    if not output_header:
+        return None
+    for line in output_info.splitlines():
+        stream = re.match(r"\s*Stream #0:\d+[^:\r\n]*: Video: (.*)", line)
+        if not stream:
+            continue
+        dimensions = re.search(r"\b[1-9]\d{0,4}x([1-9]\d{0,4})\b", stream[1])
+        if dimensions:
+            return int(dimensions[1])
+    return None
 
 
 def media_duration(ffmpeg: str, source: Path) -> float:
@@ -1561,6 +1603,7 @@ class TubeSaveApp(tk.Tk):
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.worker: DownloadWorker | None = None
         self.last_file: Path | None = None
+        self.actual_video_height: int | None = None
         self.result_was_existing = False
         self.logs: list[str] = []
         self.log_file = Path(os.environ.get("TMPDIR", "/tmp")) / "ClipFlow-download.log"
@@ -2039,6 +2082,7 @@ class TubeSaveApp(tk.Tk):
             if self.active_job_id and cancel_request_path(self.active_job_id).exists():
                 self._event("cancelled", None)
                 return
+            self.actual_video_height = payload if isinstance(payload, int) else None
             self.current_progress = 100.0
             self.bar["value"] = 100
             self.percent.configure(text="100 %")
@@ -2072,6 +2116,7 @@ class TubeSaveApp(tk.Tk):
                     99,
                     "Téléchargé · import dans Premiere Pro…",
                     phase="import",
+                    actual_height=self.actual_video_height,
                 )
                 threading.Thread(
                     target=wait_for_premiere_import,
@@ -2085,7 +2130,9 @@ class TubeSaveApp(tk.Tk):
                 else "Téléchargement terminé"
             )
             self.details.set(self.last_file.name if self.last_file else "Fichier prêt")
-            write_extension_status(self.active_job_id, "complete", 100, self.details.get())
+            write_extension_status(
+                self.active_job_id, "complete", 100, self.details.get(), actual_height=self.actual_video_height,
+            )
             self._reset()
             if self.last_file: self.open_result.configure(state="normal")
         elif event == "premiere_import":
@@ -2128,6 +2175,7 @@ class TubeSaveApp(tk.Tk):
         self.active_job_id = None
         self.active_premiere_project = None
         self.active_premiere_bridge = None
+        self.actual_video_height = None
         self.background_job = False
         self.completion_sound_enabled = True
         self.last_activity_at = time.monotonic()
@@ -2141,11 +2189,15 @@ class TubeSaveApp(tk.Tk):
         if success is True:
             self.status.set("Ajouté à Premiere Pro")
             self.details.set(self.last_file.name if self.last_file else "Média importé")
-            write_extension_status(job_id, "complete", 100, "Téléchargé et ajouté à Premiere Pro")
+            write_extension_status(
+                job_id, "complete", 100, "Téléchargé et ajouté à Premiere Pro", actual_height=self.actual_video_height,
+            )
         elif success is None and downloaded:
             self.status.set("Téléchargement terminé")
             self.details.set(message or "Fichier prêt dans Médias ClipFlow")
-            write_extension_status(job_id, "complete", 100, self.details.get())
+            write_extension_status(
+                job_id, "complete", 100, self.details.get(), actual_height=self.actual_video_height,
+            )
         else:
             self.status.set("Téléchargé · import Premiere impossible")
             self.details.set(message or "Le fichier reste disponible dans Médias ClipFlow")
@@ -2154,6 +2206,7 @@ class TubeSaveApp(tk.Tk):
                 "complete" if downloaded else "error",
                 100 if downloaded else self.current_progress,
                 self.details.get(),
+                actual_height=self.actual_video_height if downloaded else None,
             )
         self._reset()
         if self.last_file:

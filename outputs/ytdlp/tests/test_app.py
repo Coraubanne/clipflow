@@ -28,6 +28,7 @@ from app import (
     ensure_chrome_native_host,
     ensure_native_host,
     extension_request_values,
+    final_video_height,
     hide_visible_partials,
     is_web_url,
     is_youtube_url,
@@ -183,6 +184,24 @@ class TubeSaveTests(unittest.TestCase):
             self.assertEqual(conversion_percent(report, 60), 40)
             report.write_text("out_time_us=60000000\nprogress=end\n")
             self.assertEqual(conversion_percent(report, 60), 99)
+
+    def test_final_video_height_uses_the_file_and_ignores_album_art(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "video.mp4"
+            output.touch()
+            streams = (
+                "  Stream #0:0[0x1]: Video: mjpeg, yuvj420p, 1080x1080 (attached pic)\n"
+                "Output #0, null, to 'pipe:':\n"
+                "  Stream #0:0: Video: h264 (High), yuv420p, 1280x720 [SAR 1:1 DAR 16:9]\n"
+            )
+            result = subprocess.CompletedProcess([], 0, "", streams)
+            with patch("app.subprocess.run", return_value=result) as probe:
+                self.assertEqual(final_video_height("/ffmpeg", output), 720)
+                command = probe.call_args.args[0]
+                self.assertEqual(command[command.index("-i") + 1], str(output))
+                self.assertEqual(command[command.index("-map") + 1], "0:V:0")
+                probe.return_value = subprocess.CompletedProcess([], 1, "", streams.splitlines()[0])
+                self.assertIsNone(final_video_height("/ffmpeg", output))
 
     def test_only_one_background_agent_can_hold_the_runtime_lock(self):
         with tempfile.TemporaryDirectory() as directory:

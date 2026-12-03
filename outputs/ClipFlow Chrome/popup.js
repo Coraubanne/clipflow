@@ -1,5 +1,5 @@
 const SETTINGS_VERSION = 7;
-const EXPECTED_EXTENSION_VERSION = "2.19.12";
+const EXPECTED_EXTENSION_VERSION = "2.19.13";
 const browserApi = globalThis.browser ?? globalThis.chrome;
 const isFirefox = typeof browserApi.runtime.getBrowserInfo === "function";
 const UPDATE_CHECK_INTERVAL = 24 * 60 * 60 * 1000;
@@ -52,6 +52,8 @@ const UI_TEXT = {
     conversionToMp4: "MKV → MP4",
     frameIoOriginal: "Original", frameIoDownload: "Télécharger l’original",
     cancelDownload: "Annuler", cancelling: "Annulation…", conversionStage: "Conversion",
+    downloading4k: "Téléchargement 4K", convertingMkv: "Conversion MKV → MP4",
+    downloadedQuality: "{actual} obtenu", lowerQuality: "{expected} annoncé → {actual} obtenu",
     unknownQuality: "Qualité inconnue",
     bestMp4: "Meilleur MP4", upToQuality: "Jusqu’à {quality}",
     checkingFormats: "Analyse…",
@@ -99,6 +101,8 @@ const UI_TEXT = {
     conversionToMp4: "MKV → MP4",
     frameIoOriginal: "Original", frameIoDownload: "Download original",
     cancelDownload: "Cancel", cancelling: "Cancelling…", conversionStage: "Conversion",
+    downloading4k: "4K download", convertingMkv: "MKV → MP4 conversion",
+    downloadedQuality: "{actual} downloaded", lowerQuality: "{expected} shown → {actual} downloaded",
     unknownQuality: "Unknown quality",
     bestMp4: "Best MP4", upToQuality: "Up to {quality}",
     checkingFormats: "Checking…",
@@ -972,6 +976,7 @@ function showProgress(job, button = null, feedback = null) {
   const card = progressTemplate.content.firstElementChild.cloneNode(true);
   const label = card.querySelector(".progress-label");
   const detail = card.querySelector(".progress-detail");
+  const outputQuality = card.querySelector(".progress-quality");
   const percent = card.querySelector(".progress-percent");
   const fill = card.querySelector(".progress-fill");
   const cancel = card.querySelector(".cancel-download");
@@ -1011,19 +1016,31 @@ function showProgress(job, button = null, feedback = null) {
       return;
     }
     const queued = response.state === "queued";
+    const converting = response.phase === "conversion";
     view.terminal = terminal;
     card.classList.toggle("is-queued", queued);
     if (terminal) progressItems.append(card);
     const progress = complete ? 100 : Math.max(0, Math.min(99, Math.round(Number(response.progress) || 0)));
-    card.classList.toggle("conversion-starting", response.phase === "conversion" && !terminal && progress === 0);
+    card.classList.toggle("conversion-starting", converting && !terminal && progress === 0);
     if (complete) label.textContent = t("downloadComplete");
     else if (failed) label.textContent = t("downloadError");
-    else if (response.phase === "conversion") {
-      label.textContent = job.title ? `${t("conversionStage")} · ${job.title}` : t("conversionStage");
+    else if (converting || (job.convertsMkv && response.state === "running" && response.phase === "download")) {
+      const step = t(converting ? (job.convertsMkv ? "convertingMkv" : "conversionStage") : "downloading4k");
+      label.textContent = job.title ? `${step} · ${job.title}` : step;
     }
     else label.textContent = job.title || destination;
     label.title = job.title || "";
     detail.textContent = cancellationError || (queued ? t("queued") : response.message || t("preparing"));
+    const actualHeight = response.actualHeight;
+    outputQuality.hidden = !Number.isInteger(actualHeight) || actualHeight <= 0;
+    if (!outputQuality.hidden) {
+      const lower = job.expectedHeight > actualHeight;
+      outputQuality.textContent = t(lower ? "lowerQuality" : "downloadedQuality", {
+        actual: qualityLabel(actualHeight),
+        expected: qualityLabel(job.expectedHeight),
+      });
+      outputQuality.dataset.kind = lower ? "warning" : "verified";
+    }
     percent.textContent = `${progress} %`;
     fill.style.width = `${progress}%`;
     cancel.hidden = terminal || response.state === "unknown" || response.phase === "import";
@@ -1246,6 +1263,7 @@ function createVideoCard(video, index, initialQuality = "best") {
   const kind = document.createElement("span");
   kind.className = "video-kind";
   const initialHeight = playerFormats?.standardHeight || video.height;
+  let advertisedHeight = video.frameIoOriginal ? 0 : initialHeight;
   const initialLabel = initialHeight ? qualityLabel(initialHeight)
     : playerFormats?.previewHeight ? t("upToQuality", { quality: qualityLabel(playerFormats.previewHeight) })
     : isBestCard && video.youtubePage ? t("bestMp4")
@@ -1297,6 +1315,7 @@ function createVideoCard(video, index, initialQuality = "best") {
     button.disabled = true;
     button.textContent = t("send");
     feedback.textContent = "";
+    const expectedHeight = quality === "audio" ? 0 : advertisedHeight;
     try {
       const response = await runtimeMessage({
         type: "download",
@@ -1306,6 +1325,7 @@ function createVideoCard(video, index, initialQuality = "best") {
         referer,
         sourceTitle: video.label || page.pageTitle || "",
         quality,
+        expectedHeight,
         completionSound: settings.completionSound,
         destination: settings.destination,
         destinationPath: settings.destinationPath,
@@ -1320,6 +1340,7 @@ function createVideoCard(video, index, initialQuality = "best") {
       if (response.jobId) {
         showProgress({
           ...response, tabId: page.tabId, title: video.label,
+          expectedHeight, convertsMkv: quality === "4k-lossless",
           state: "queued", phase: "download", progress: 1, message: t("preparing"),
         }, button, feedback);
       } else {
@@ -1358,6 +1379,7 @@ function createVideoCard(video, index, initialQuality = "best") {
         });
         if (!card.isConnected || page !== activePage) return;
         const height = result.hdHeight || result.standardHeight || initialHeight;
+        advertisedHeight = height;
         kind.textContent = height ? qualityLabel(height) : video.youtubePage ? initialLabel : qualityLabel(video.height);
         if (result.probeState === "authentication-required" && !feedback.textContent && !button.disabled) {
           feedback.textContent = t("formatsNeedSignIn");
@@ -1374,7 +1396,10 @@ function createVideoCard(video, index, initialQuality = "best") {
         }
       })
       .catch(() => {
-        if (card.isConnected && page === activePage && !video.youtubePage) kind.textContent = qualityLabel(video.height);
+        if (card.isConnected && page === activePage && !video.youtubePage) {
+          advertisedHeight = video.height;
+          kind.textContent = qualityLabel(advertisedHeight);
+        }
       });
   }
 

@@ -46,13 +46,15 @@ function activeJobKey(tabId, jobId) {
   return `${ACTIVE_JOB_PREFIX}${tabId}${jobId ? `:${jobId}` : ""}`;
 }
 
-async function rememberActiveJob(tabId, response, language = "fr", title = "") {
+async function rememberActiveJob(tabId, response, { language = "fr", sourceTitle = "", expectedHeight, quality }) {
   if (!Number.isInteger(tabId) || tabId < 0 || typeof response?.jobId !== "string") return;
   await browserApi.storage.local.set({
     [activeJobKey(tabId, response.jobId)]: {
       jobId: response.jobId,
       tabId,
-      title,
+      title: sourceTitle,
+      expectedHeight,
+      convertsMkv: quality === "4k-lossless" || quality === "4k-mkv",
       destinationLabel: response.destinationLabel || "Téléchargements",
       state: "queued",
       progress: 1,
@@ -123,7 +125,7 @@ async function rememberJobStatus(tabId, jobId, response) {
   await browserApi.storage.local.set({
     [currentKey]: {
       ...original, state: response.state, phase: response.phase,
-      progress: response.progress, message: response.message, updatedAt: Date.now(),
+      progress: response.progress, message: response.message, actualHeight: response.actualHeight, updatedAt: Date.now(),
     },
   });
   if (!stored[currentKey]) await browserApi.storage.session.remove(legacyKey);
@@ -373,7 +375,7 @@ async function requestTf1HlsVariant(details) {
         url: streamUrl,
         referer: pending.pageUrl || pending.nativeRequest.referer || "",
       });
-      await rememberActiveJob(details.tabId, response, pending.nativeRequest.language, pending.nativeRequest.sourceTitle);
+      await rememberActiveJob(details.tabId, response, pending.nativeRequest);
       await setTf1Status(
         details.tabId,
         "sent",
@@ -746,7 +748,8 @@ async function handleMessage(message, sender) {
     const recent = entries.map(({ job }) => job)
       .filter((job) => finishedJob(job) && job.tabId === tabId && job.updatedAt >= cutoff)
       .sort((first, second) => second.updatedAt - first.updatedAt)[0];
-    return { ok: true, jobs: !jobs.length && recent && recent.state !== "cancelled" ? [recent] : jobs };
+    if (recent && recent.state !== "cancelled" && (!jobs.length || recent.actualHeight)) jobs.push(recent);
+    return { ok: true, jobs };
   }
   if (message.type === "download_status" || message.type === "cancel_download") {
     const tabId = Number(message.tabId);
@@ -801,6 +804,8 @@ async function handleMessage(message, sender) {
     chromeProfile: isFirefox ? "" : await selectedChromeProfile(),
     url,
     quality,
+    expectedHeight: quality !== "audio" && Number.isInteger(message.expectedHeight)
+      && message.expectedHeight > 0 && message.expectedHeight <= 16384 ? message.expectedHeight : 0,
     completionSound: message.completionSound !== false,
     destination,
     destinationPath,
@@ -830,7 +835,7 @@ async function handleMessage(message, sender) {
       nativeRequest.referer = url;
       nativeRequest.quality = quality === "audio" ? "audio" : "original";
       const response = await sendNativeMessage(nativeRequest);
-      await rememberActiveJob(tabId, response, language, sourceTitle);
+      await rememberActiveJob(tabId, response, nativeRequest);
       return response;
     } finally {
       pendingFrameIoDownloads.delete(tabId);
@@ -863,7 +868,7 @@ async function handleMessage(message, sender) {
     };
   }
   const response = await sendNativeMessage(nativeRequest);
-  await rememberActiveJob(tabId, response, language, sourceTitle);
+  await rememberActiveJob(tabId, response, nativeRequest);
   return response;
 }
 
