@@ -2,23 +2,40 @@
 
 <img src="outputs/ytdlp/assets/ClipFlow.png" width="88" align="right" alt="Icône ClipFlow">
 
-Collectez des vidéos web pour le montage, la recherche d’archives et la production documentaire. ClipFlow repère les médias compatibles dans le navigateur et les enregistre sur votre Mac. Il peut aussi importer le fichier terminé dans votre projet Premiere Pro.
+Collectez des vidéos web pour le montage, la recherche d’archives et la production documentaire. ClipFlow repère les médias compatibles dans votre navigateur et les enregistre sur votre ordinateur. Sur macOS, vous pouvez aussi envoyer le fichier terminé vers Premiere Pro.
 
-**[Télécharger ClipFlow pour macOS](https://github.com/Coraubanne/clipflow/releases/latest/download/ClipFlow-Installer.dmg)** · [Notes de version](https://github.com/Coraubanne/clipflow/releases/latest) · [English](README.md)
+[Read in English](README.md)
 
-Apple Silicon · macOS 12+ · Chrome ou Firefox 140+
+## Télécharger ClipFlow
+
+| Système | Navigateur | Installateur |
+| --- | --- | --- |
+| **Windows 11 x64** · Bêta | Google Chrome | **[Télécharger pour Windows (.exe)](https://github.com/Coraubanne/clipflow/releases/download/windows-v2.19.15/ClipFlow-Windows-x64-Setup.exe)** |
+| **macOS 12+** · Apple Silicon | Google Chrome ou Firefox 140+ | **[Télécharger pour macOS (.dmg)](https://github.com/Coraubanne/clipflow/releases/latest/download/ClipFlow-Installer.dmg)** |
+
+Utilisez l’installateur de votre système. L’option GitHub **Code → Download ZIP** télécharge le code source.
 
 ## Installer ClipFlow
 
-1. Téléchargez `ClipFlow-Installer.dmg`, ouvrez-le et lancez **Installer ClipFlow**. L’installateur ajoute l’application en arrière-plan, les fichiers du navigateur et le panneau Creator Bridge.
+### Windows
+
+1. Lancez `ClipFlow-Windows-x64-Setup.exe`. Il installe le compagnon en arrière-plan et les fichiers de l’extension Chrome.
+2. Dans Chrome, ouvrez `chrome://extensions` et activez le **Mode développeur**.
+3. Cliquez sur **Charger l’extension non empaquetée** et choisissez `%LOCALAPPDATA%\ClipFlow\Program\Chrome`.
+
+Le chargement de l’extension se fait une seule fois. Si vous avez installé la première bêta Windows, lancez une fois l’installateur actuel pour activer les mises à jour depuis Chrome. [Notes de version Windows](https://github.com/Coraubanne/clipflow/releases/tag/windows-v2.19.15)
+
+### macOS
+
+1. Ouvrez `ClipFlow-Installer.dmg` et lancez **Installer ClipFlow**. Il installe le compagnon en arrière-plan, les fichiers du navigateur et Creator Bridge.
 2. Chargez ClipFlow dans votre navigateur.
 
    | Navigateur | Configuration |
    | --- | --- |
    | Google Chrome | Ouvrez `chrome://extensions`, activez le **Mode développeur**, cliquez sur **Charger l’extension non empaquetée** et choisissez `~/Documents/ClipFlow/ClipFlow Chrome`. |
-   | Firefox | Ouvrez `about:debugging#/runtime/this-firefox`, cliquez sur **Charger un module complémentaire temporaire** et choisissez `~/Documents/ClipFlow/ClipFlow-Firefox-unsigned.xpi`. Rechargez-le après avoir quitté puis relancé Firefox. |
+   | Firefox | Ouvrez `about:debugging#/runtime/this-firefox`, cliquez sur **Charger un module complémentaire temporaire** et choisissez `~/Documents/ClipFlow/ClipFlow-Firefox-unsigned.xpi`. Rechargez-le après avoir redémarré Firefox. |
 
-L’option GitHub **Code → Download ZIP** télécharge le code source. Pour installer ClipFlow, utilisez le DMG. L’extension Firefox est actuellement distribuée en version de test non signée. [Guide Mozilla sur les modules temporaires](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+Firefox utilise une version de test non signée. [Guide Mozilla sur les modules temporaires](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/) · [Notes de version macOS](https://github.com/Coraubanne/clipflow/releases/latest)
 
 ## Télécharger une vidéo
 
@@ -32,13 +49,15 @@ Les cartes affichent la résolution détectée. Pour un flux 4K en MKV ou des pi
 
 La compatibilité dépend du lecteur et des formats proposés par le site. Utilisez ClipFlow pour les médias que vous êtes autorisé à télécharger. Les flux protégés par DRM sont incompatibles. [Conditions d’utilisation](LEGAL.fr.md)
 
-## Envoyer un fichier vers Premiere Pro
+## Envoyer un fichier vers Premiere Pro sur macOS
 
 Ouvrez un projet enregistré dans **Premiere Pro 25.6 ou ultérieur**, puis affichez **Fenêtre → Plug-ins UXP → Creator Bridge**. Choisissez **Premiere Pro** comme destination dans ClipFlow avant de lancer le téléchargement. ClipFlow enregistre le fichier à côté du projet et demande à Creator Bridge de l’ajouter au panneau Projet. [Creator Bridge](https://github.com/Coraubanne/CreatorBridge)
 
 ## Mettre à jour
 
-Ouvrez **Réglages → Chercher une mise à jour**. Le compagnon vérifie l’empreinte SHA-256 de l’archive GitHub avant de l’installer. Lorsque Premiere Pro est la destination choisie, ClipFlow vérifie aussi Creator Bridge séparément. Pour Firefox, récupérez le XPI à jour sur la page de la release et chargez-le comme module temporaire. [Historique des versions](CHANGELOG.md)
+Dans Chrome, ouvrez **Réglages → Chercher une mise à jour**, puis cliquez sur **Installer** si une version est disponible. ClipFlow vérifie la version GitHub pour votre système et l’empreinte SHA-256 du téléchargement. Il met à jour le compagnon en arrière-plan et recharge l’extension.
+
+Sur macOS, choisir Premiere Pro comme destination active une vérification séparée de Creator Bridge. Pour Firefox, téléchargez le dernier XPI pour macOS et chargez-le comme module temporaire. [Historique des versions macOS](CHANGELOG.md)
 
 ## Projet et assistance
 
@@ -48,7 +67,7 @@ Ouvrez **Réglages → Chercher une mise à jour**. Le compagnon vérifie l’em
 - [Licence MIT](LICENSE) · [Composants tiers](THIRD_PARTY_NOTICES.md)
 
 <details>
-<summary>Compiler et tester</summary>
+<summary>Compiler et tester sur macOS</summary>
 
 Le paquet Firefox est produit à partir du code partagé dans `outputs/ClipFlow Chrome`. Le compagnon macOS utilise [yt-dlp](https://github.com/yt-dlp/yt-dlp) et FFmpeg.
 
