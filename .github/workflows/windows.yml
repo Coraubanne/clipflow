@@ -1,0 +1,50 @@
+name: ClipFlow for Windows
+
+on:
+  push:
+    branches: [codex/windows-chrome]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            outputs/ytdlp/requirements.txt
+            outputs/ytdlp/requirements-build.txt
+            PROJECT_VERSION.json
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: "2.9.8"
+      - name: Build ClipFlow
+        run: |
+          $project = Get-Content PROJECT_VERSION.json | ConvertFrom-Json
+          python -m pip install -r outputs/ytdlp/requirements.txt -r outputs/ytdlp/requirements-build.txt "yt-dlp==$($project.yt_dlp_version)"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m PyInstaller --clean --noconfirm --distpath build/windows/app --workpath build/windows/work outputs/ytdlp/TubeSave.spec
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Invoke-WebRequest https://raw.githubusercontent.com/denoland/deno/v2.9.8/LICENSE.md -OutFile build/windows/Deno-LICENSE.txt
+          $env:CLIPFLOW_VERSION = $project.version
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc scripts/windows/ClipFlow.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test the installed companion
+        run: |
+          $setup = Start-Process build/windows/ClipFlow-Windows-x64-Setup.exe -ArgumentList /VERYSILENT,/SUPPRESSMSGBOXES,/NORESTART -PassThru -Wait
+          if ($setup.ExitCode) { exit $setup.ExitCode }
+          python scripts/windows/test_install.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ClipFlow-Windows-x64
+          path: build/windows/ClipFlow-Windows-x64-Setup.exe
+          if-no-files-found: error

@@ -146,6 +146,7 @@ let bridgeFeedback = "";
 let bridgeRequest = 0;
 const extensionVersion = document.getElementById("extension-version");
 let availableUpdate = null;
+let isWindows = false;
 let lastUpdateResponse = null;
 const formatProbeSlots = Array.from({ length: 3 }, () => Promise.resolve());
 let nextFormatProbeSlot = 0;
@@ -317,12 +318,21 @@ async function saveSettings() {
 
 async function saveDestination() {
   await saveSettings();
+  if (isWindows) return;
   await runtimeMessage({ type: "sync_bridge_destination", language: activeLanguage() })
     .catch(() => {});
 }
 
 async function loadSettings() {
-  const stored = await browserApi.storage.local.get("tubeSaveSettings");
+  const [stored, platform] = await Promise.all([
+    browserApi.storage.local.get("tubeSaveSettings"),
+    browserApi.runtime.getPlatformInfo?.(),
+  ]);
+  isWindows = platform?.os === "win";
+  if (isWindows) {
+    destination.querySelector('option[value="premiere"]').remove();
+    checkUpdate.closest(".update-option").hidden = true;
+  }
   const previous = stored.tubeSaveSettings || {};
   settings = {
     ...DEFAULT_SETTINGS,
@@ -334,7 +344,8 @@ async function loadSettings() {
     completionSound: previous.completionSound !== false,
   };
   delete settings.quality;
-  if (!["downloads", "premiere", "custom"].includes(settings.destination)) {
+  const destinations = isWindows ? ["downloads", "custom"] : ["downloads", "premiere", "custom"];
+  if (!destinations.includes(settings.destination)) {
     settings.destination = "downloads";
     settings.destinationPath = "";
   }
@@ -1636,5 +1647,5 @@ installBridgeUpdate.addEventListener("click", () => updateCreatorBridge(true));
 rescan.addEventListener("click", () => scan({ refreshFormats: true }));
 
 loadSettings()
-  .then(() => Promise.all([scan(), findUpdate(false)]))
+  .then(() => Promise.all([scan(), isWindows ? null : findUpdate(false)]))
   .catch((error) => setStatus(error.message, "error"));

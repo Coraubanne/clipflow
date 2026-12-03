@@ -16,6 +16,8 @@ import uuid
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from clipflow_platform import IS_WINDOWS, child_process_options, downloads_directory, runtime_directory
+
 
 MAX_MESSAGE_SIZE = 1024 * 1024
 QUALITY_KEYS = {"best", "audio", "1080", "720", "480", "4k-mkv", "4k-lossless", "hd", "original"}
@@ -217,12 +219,14 @@ def resolve_destination(message: dict[str, object], home: Path | None = None) ->
     if destination not in DESTINATION_KEYS:
         raise ValueError("Dossier de destination invalide.")
     if destination == "downloads":
-        return user_home / "Downloads"
+        return downloads_directory(user_home if home else None).resolve()
     if destination == "movies":
         return user_home / "Movies"
     if destination == "desktop":
         return user_home / "Desktop"
     if destination == "premiere":
+        if IS_WINDOWS:
+            raise ValueError("Choisissez un dossier local sous Windows.")
         return premiere_destination(home)[0]
 
     raw_path = message.get("destinationPath")
@@ -258,6 +262,8 @@ def validated_download_job(message: dict[str, object], home: Path | None = None)
     premiere_project: Path | None = None
     premiere_bridge: Path | None = None
     if destination_key == "premiere":
+        if IS_WINDOWS:
+            raise ValueError("Choisissez un dossier local sous Windows.")
         destination, premiere_project, premiere_bridge = premiere_destination(home)
     else:
         destination = resolve_destination(message, home)
@@ -303,11 +309,11 @@ def validated_download_job(message: dict[str, object], home: Path | None = None)
 
 
 def inbox_directory(home: Path | None = None) -> Path:
-    return (home or Path.home()) / "Library/Application Support/TubeSave/Inbox"
+    return runtime_directory(home) / "Inbox"
 
 
 def status_directory(home: Path | None = None) -> Path:
-    return (home or Path.home()) / "Library/Application Support/TubeSave/Status"
+    return runtime_directory(home) / "Status"
 
 
 def valid_job_id(value: object) -> str:
@@ -383,6 +389,8 @@ def request_cancel(message: dict[str, object]) -> dict[str, object]:
 
 
 def app_bundle() -> Path:
+    if IS_WINDOWS:
+        return Path(sys.executable).resolve()
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parents[2]
     return Path(__file__).resolve().parents[3]
@@ -395,6 +403,20 @@ def launch_app_for_job(job_path: Path, bundle: Path | None = None, wait_seconds:
     app = bundle or app_bundle()
     heartbeat = job_path.parent.parent / AGENT_LOCK_NAME
     requested_at = time.time_ns()
+
+    if IS_WINDOWS:
+        command = [str(app)]
+        if not bundle and not getattr(sys, "frozen", False):
+            command.append(str(Path(__file__).with_name("app.py")))
+        try:
+            subprocess.Popen(
+                [*command, "--tubesave-background"], stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"}, **child_process_options(),
+            )
+        except OSError as error:
+            raise RuntimeError("ClipFlow n’a pas pu être ouvert.") from error
+        return
 
     def launch(*options: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -473,6 +495,24 @@ def queue_download(message: dict[str, object]) -> dict[str, object]:
 
 def choose_folder(language: str = "fr") -> dict[str, object]:
     prompt = "Choose where ClipFlow will save videos" if language == "en" else "Choisissez où ClipFlow enregistrera les vidéos"
+    if IS_WINDOWS:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            root.attributes("-topmost", True)
+            chosen = filedialog.askdirectory(
+                parent=root, title=prompt, initialdir=str(downloads_directory()), mustexist=True,
+            )
+        finally:
+            root.destroy()
+        if not chosen:
+            raise RuntimeError("Folder selection cancelled." if language == "en" else "Sélection du dossier annulée.")
+        selected = Path(chosen)
+        return {"ok": True, "path": str(selected), "label": selected.name or str(selected)}
+
     script = (
         f'POSIX path of (choose folder with prompt "{prompt}" '
         "default location (path to downloads folder))"
@@ -520,10 +560,14 @@ def handle_message(message: object) -> dict[str, object]:
     if action == "choose_folder":
         return choose_folder(language)
     if action == "check_update":
+        if IS_WINDOWS:
+            return {"ok": True, "available": False}
         from updater import latest_release
 
         return latest_release()
     if action in {"sync_bridge_destination", "check_bridge_update", "install_bridge_update"}:
+        if IS_WINDOWS:
+            return {"ok": True, "available": False}
         browser = "firefox" if message.get("browser") == "firefox" else "chrome"
         client_id = native_client_id(message)
         scope = f"-{client_id}" if client_id else ""
@@ -563,6 +607,8 @@ def handle_message(message: object) -> dict[str, object]:
         except (subprocess.SubprocessError, OSError, ValueError):
             return {"ok": False}
     if action == "install_update":
+        if IS_WINDOWS:
+            raise ValueError("Installez la mise à jour avec l’installateur Windows.")
         from updater import install_release
 
         response = install_release(
@@ -603,6 +649,11 @@ def write_message(message: dict[str, object], stream: object = None) -> None:
 
 
 def main() -> int:
+    if IS_WINDOWS:
+        import msvcrt
+
+        msvcrt.setmode(sys.stdin.fileno(), os.O_BINARY)
+        msvcrt.setmode(sys.stdout.fileno(), os.O_BINARY)
     message: object = {}
     try:
         message = read_message()

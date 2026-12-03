@@ -6,7 +6,6 @@ from __future__ import annotations
 import hashlib
 import json
 import ipaddress
-import fcntl
 import logging
 import os
 import queue
@@ -25,6 +24,13 @@ from collections import deque
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
+
+from clipflow_platform import IS_WINDOWS, child_process_options, downloads_directory, local_app_data, runtime_directory
+
+if IS_WINDOWS:
+    import msvcrt
+else:
+    import fcntl
 import tkinter as tk
 from tkinter import END, HORIZONTAL, LEFT, RIGHT, X, filedialog, messagebox, ttk
 from urllib.parse import parse_qs, urlparse
@@ -118,6 +124,8 @@ def frozen_application() -> bool:
 
 
 def application_resources() -> Path:
+    if IS_WINDOWS:
+        return Path(__file__).resolve().parent
     if frozen_application():
         return Path(sys.executable).resolve().parents[1] / "Resources"
     return Path(__file__).resolve().parent
@@ -125,19 +133,24 @@ def application_resources() -> Path:
 
 def acquire_agent_lock(home: Path | None = None):
     """Keep exactly one background download engine alive per user account."""
-    runtime = (home or Path.home()) / "Library/Application Support/TubeSave"
+    runtime = runtime_directory(home)
     runtime.mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = (runtime / AGENT_LOCK_NAME).open("a+", encoding="utf-8")
     try:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if IS_WINDOWS:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         lock.close()
         return None
-    lock.seek(0)
-    lock.truncate()
-    lock.write(f"{os.getpid()}\n")
-    lock.flush()
-    os.fchmod(lock.fileno(), 0o600)
+    if not IS_WINDOWS:
+        lock.seek(0)
+        lock.truncate()
+        lock.write(f"{os.getpid()}\n")
+        lock.flush()
+        os.fchmod(lock.fileno(), 0o600)
     return lock
 
 
@@ -308,11 +321,11 @@ def already_downloaded_path(line: str) -> Path | None:
 
 
 def extension_inbox(home: Path | None = None) -> Path:
-    return (home or Path.home()) / "Library/Application Support/TubeSave/Inbox"
+    return runtime_directory(home) / "Inbox"
 
 
 def extension_status_directory(home: Path | None = None) -> Path:
-    return (home or Path.home()) / "Library/Application Support/TubeSave/Status"
+    return runtime_directory(home) / "Status"
 
 
 def cancel_request_path(job_id: str, home: Path | None = None) -> Path:
@@ -347,6 +360,14 @@ def write_extension_status(
             payload["actualHeight"] = actual_height
         temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         os.chmod(temporary, 0o600)
+        if IS_WINDOWS:
+            # A browser host can be reading the old status as we publish the new one.
+            for _ in range(3):
+                try:
+                    temporary.replace(target)
+                    return
+                except PermissionError:
+                    time.sleep(0.02)
         temporary.replace(target)
     except OSError:
         pass
@@ -384,7 +405,7 @@ def recover_orphaned_extension_statuses(home: Path | None = None) -> int:
 
 
 def settings_file(home: Path | None = None) -> Path:
-    return (home or Path.home()) / "Library/Application Support/TubeSave/settings.json"
+    return runtime_directory(home) / "settings.json"
 
 
 def automatic_browser_session_enabled(home: Path | None = None) -> bool:
@@ -601,6 +622,9 @@ def wait_for_premiere_import(
 def ensure_native_host(
     browser: str, home: Path | None = None, host: Path | None = None,
 ) -> Path | None:
+    if IS_WINDOWS:
+        # The Windows installer owns the native host registry entry.
+        return None
     native_host = (host or (application_resources() / "ytdlp" / "native_host")).resolve()
     if not native_host.is_file() and not frozen_application():
         native_host = (application_resources() / "native_host").resolve()
@@ -659,6 +683,12 @@ def ca_bundle() -> Path | None:
 
 
 def chromium_browser() -> Path | None:
+    if IS_WINDOWS:
+        roots = [os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), str(local_app_data())]
+        return next((
+            path for root in roots if root
+            and (path := Path(root) / "Google/Chrome/Application/chrome.exe").is_file()
+        ), None)
     return next(
         (Path(candidate) for candidate in BROWSERS if Path(candidate).is_file()),
         None,
@@ -669,7 +699,7 @@ def browser_cookie_source(browser: Path | None, profile: str | None = None) -> s
     if not browser:
         return None
     path = str(browser).lower()
-    if "google chrome" in path:
+    if "google chrome" in path or (IS_WINDOWS and browser.name.casefold() == "chrome.exe"):
         name = "chrome"
     elif "chromium" in path:
         name = "chromium"
@@ -682,12 +712,18 @@ def browser_cookie_source(browser: Path | None, profile: str | None = None) -> s
     return f"{name}:{profile}" if profile else name
 
 
+def google_chrome_user_data(home: Path | None = None) -> Path:
+    if IS_WINDOWS:
+        return local_app_data(home) / "Google/Chrome/User Data"
+    return (home or Path.home()) / "Library/Application Support/Google/Chrome"
+
+
 def last_used_browser_profile(browser: Path | None, home: Path | None = None) -> str | None:
     if not browser:
         return None
     path = str(browser).lower()
     relative_root = None
-    if "google chrome" in path:
+    if browser_cookie_source(browser) == "chrome":
         relative_root = "Google/Chrome"
     elif "chromium" in path:
         relative_root = "Chromium"
@@ -697,7 +733,9 @@ def last_used_browser_profile(browser: Path | None, home: Path | None = None) ->
         relative_root = "Microsoft Edge"
     if not relative_root:
         return None
-    local_state = (home or Path.home()) / "Library/Application Support" / relative_root / "Local State"
+    local_state = google_chrome_user_data(home) / "Local State" if IS_WINDOWS else (
+        (home or Path.home()) / "Library/Application Support" / relative_root / "Local State"
+    )
     try:
         data = json.loads(local_state.read_text(encoding="utf-8"))
         profile = data.get("profile", {}).get("last_used")
@@ -715,7 +753,7 @@ def resolved_chrome_profile(
 ) -> str | None:
     if browser_cookie_source(browser) != "chrome":
         return None
-    root = (home or Path.home()) / "Library/Application Support/Google/Chrome"
+    root = google_chrome_user_data(home)
     preferred = profile or last_used_browser_profile(browser, home)
     if valid_chrome_profile(preferred):
         folder = root / preferred
@@ -794,6 +832,12 @@ def child_environment(bundle: Path | None) -> dict[str, str]:
     # unbuffered output, errors can remain invisible until the validation watchdog
     # fires, preventing the UI from reacting to an early site-level 403.
     environment["PYTHONUNBUFFERED"] = "1"
+    deno = application_resources() / "runtimes" / "deno.exe"
+    if IS_WINDOWS:
+        environment["PYTHONIOENCODING"] = "utf-8"
+        if deno.is_file():
+            child_path = environment.get("PATH", "")
+            environment["PATH"] = str(deno.parent) + os.pathsep + child_path
     if bundle:
         environment["SSL_CERT_FILE"] = str(bundle)
     return environment
@@ -803,7 +847,15 @@ def play_completion_sound(
     player: Path = Path("/usr/bin/afplay"),
     sounds: tuple[Path, ...] = COMPLETION_SOUNDS,
 ) -> bool:
-    """Play a short native macOS sound without opening a visible process."""
+    """Play a short completion sound in the background."""
+    if IS_WINDOWS:
+        import winsound
+
+        try:
+            winsound.PlaySound("SystemNotification", winsound.SND_ALIAS | winsound.SND_ASYNC)
+        except RuntimeError:
+            return False
+        return True
     sound = next((candidate for candidate in sounds if candidate.is_file()), None)
     if not player.is_file() or sound is None:
         return False
@@ -915,7 +967,7 @@ def direct_mkv_is_4k(url: str, ffmpeg: Path, referer: str | None) -> bool:
             prefix = response.read(262144)
         result = subprocess.run(
             [str(ffmpeg), "-hide_banner", "-f", "matroska", "-i", "pipe:0"],
-            input=prefix, capture_output=True, timeout=4, check=False,
+            input=prefix, capture_output=True, timeout=4, check=False, **child_process_options(),
         )
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return False
@@ -1003,7 +1055,8 @@ def probe_media_formats(
     def fetch_formats(arguments: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             arguments, env=child_environment(ca_bundle()),
-            capture_output=True, text=True, timeout=12, check=False,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=12, check=False,
+            **child_process_options(),
         )
 
     youtube = is_youtube_url(url)
@@ -1270,9 +1323,21 @@ class DownloadWorker:
     def _terminate(process: subprocess.Popen[str] | None) -> None:
         if process and process.poll() is None:
             try:
-                os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
+                if IS_WINDOWS:
+                    taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/taskkill.exe"
+                    subprocess.run(
+                        [str(taskkill), "/PID", str(process.pid), "/T", "/F"],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        timeout=5, check=True, **child_process_options(),
+                    )
+                else:
+                    os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+            except (OSError, subprocess.SubprocessError):
+                if IS_WINDOWS and process.poll() is None:
+                    try:
+                        process.terminate()
+                    except OSError:
+                        pass
 
     def allow_browser_cookies(self, allowed: bool) -> None:
         self.cookies_allowed = allowed
@@ -1395,7 +1460,7 @@ class DownloadWorker:
             errors="replace",
             bufsize=1,
             env=self.environment,
-            start_new_session=True,
+            **child_process_options(new_session=True),
         )
         if self.cancelled:
             self._terminate(self.process)
@@ -1514,7 +1579,7 @@ def final_video_height(ffmpeg: str, output: Path) -> int | None:
                 ffmpeg, "-hide_banner", "-nostdin", "-protocol_whitelist", "file", "-i", str(output),
                 "-map", "0:V:0", "-map_metadata", "-1", "-c:v", "copy", "-frames:v", "0", "-f", "null", "-",
             ],
-            capture_output=True, encoding="utf-8", errors="replace", timeout=4, check=False,
+            capture_output=True, encoding="utf-8", errors="replace", timeout=4, check=False, **child_process_options(),
         )
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
@@ -1537,7 +1602,7 @@ def media_duration(ffmpeg: str, source: Path) -> float:
     try:
         result = subprocess.run(
             [ffmpeg, "-hide_banner", "-i", str(source)],
-            capture_output=True, text=True, timeout=4, check=False,
+            capture_output=True, text=True, timeout=4, check=False, **child_process_options(),
         )
     except (OSError, subprocess.TimeoutExpired):
         return 0.0
@@ -1606,7 +1671,7 @@ class TubeSaveApp(tk.Tk):
         self.actual_video_height: int | None = None
         self.result_was_existing = False
         self.logs: list[str] = []
-        self.log_file = Path(os.environ.get("TMPDIR", "/tmp")) / "ClipFlow-download.log"
+        self.log_file = Path(tempfile.gettempdir()) / "ClipFlow-download.log"
         self.prefix = yt_dlp_prefix()
         self.bundle = ca_bundle()
         self.browser = chromium_browser()
@@ -1632,7 +1697,7 @@ class TubeSaveApp(tk.Tk):
         self.automatic_browser_session = automatic_browser_session_enabled()
 
         self.url = HeadlessValue()
-        self.folder = HeadlessValue(str(Path.home() / "Downloads"))
+        self.folder = HeadlessValue(str(downloads_directory()))
         self.audio_only = HeadlessValue(False)
         self.status = HeadlessValue("Prêt à télécharger")
         self.details = HeadlessValue(self._environment_status())
@@ -2229,9 +2294,12 @@ def main() -> int:
         registrations = [ensure_native_host(browser) for browser in ("chrome", "firefox")]
         return 0 if all(registrations) else 1
     if len(sys.argv) > 1 and sys.argv[1] == "--tubesave-yt-dlp":
-        if frozen_application():
+        if frozen_application() and not IS_WINDOWS:
             import yt_dlp_plugins.extractor.ytjsc  # noqa: F401
             os.environ["YTDLP_NO_PLUGINS"] = "1"
+        if IS_WINDOWS:
+            sys.stdout.reconfigure(encoding="utf-8")
+            sys.stderr.reconfigure(encoding="utf-8")
         import yt_dlp
 
         if "ClipFlow4K" in sys.argv[2:]:
@@ -2240,7 +2308,10 @@ def main() -> int:
             register_clipflow_4k()
         yt_dlp.main(sys.argv[2:])
         return 0
-    if len(sys.argv) > 1 and sys.argv[1] == "--tubesave-native-host":
+    if len(sys.argv) > 1 and (
+        sys.argv[1] == "--tubesave-native-host"
+        or (IS_WINDOWS and sys.argv[1].removesuffix("/") == f"chrome-extension://{CHROME_EXTENSION_ID}")
+    ):
         import native_host
 
         return native_host.main()
@@ -2248,7 +2319,7 @@ def main() -> int:
     if agent_lock is None:
         return 0
     try:
-        if frozen_application():
+        if frozen_application() and not IS_WINDOWS:
             try:
                 from updater import cleanup_installed_duplicates
 
@@ -2259,7 +2330,6 @@ def main() -> int:
         recover_orphaned_extension_statuses()
         TubeSaveApp().run_forever()
     finally:
-        fcntl.flock(agent_lock.fileno(), fcntl.LOCK_UN)
         agent_lock.close()
     return 0
 

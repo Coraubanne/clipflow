@@ -1,0 +1,7 @@
+{
+  "name": "fr.tubesave.chrome",
+  "description": "ClipFlow for Google Chrome",
+  "path": "ClipFlow.exe",
+  "type": "stdio",
+  "allowed_origins": ["chrome-extension://emfjpphkcgnjldilcnieaoppmfpfkhfg/"]
+}

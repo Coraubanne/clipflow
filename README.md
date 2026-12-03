@@ -8,6 +8,8 @@ Collect web video for editing, archival research and documentary production. Cli
 
 Apple Silicon · macOS 12+ · Chrome or Firefox 140+
 
+[Windows 11 preview for Chrome](docs/windows.md)
+
 ## Install
 
 1. Download `ClipFlow-Installer.dmg`, open it and run **Installer ClipFlow**. The installer adds the background app, the browser files and the Creator Bridge panel.

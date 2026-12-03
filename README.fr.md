@@ -8,6 +8,8 @@ Collectez des vidéos web pour le montage, la recherche d’archives et la produ
 
 Apple Silicon · macOS 12+ · Chrome ou Firefox 140+
 
+[Version d’essai Windows 11 pour Chrome](docs/windows.md)
+
 ## Installer ClipFlow
 
 1. Téléchargez `ClipFlow-Installer.dmg`, ouvrez-le et lancez **Installer ClipFlow**. L’installateur ajoute l’application en arrière-plan, les fichiers du navigateur et le panneau Creator Bridge.
