@@ -58,22 +58,27 @@ try {
       const active = await browser.newPage();
       try {
         await active.goto(`chrome-extension://${extensionId}/popup.html`);
-        reloaded = await active.evaluate(() => chrome.runtime.getManifest().version);
-        if (reloaded === update.latestVersion) {
+        const version = await active.evaluate(() => chrome.runtime.getManifest().version);
+        if (version === update.latestVersion) {
           const state = await active.evaluate(async () => ({
             language: (await chrome.storage.local.get("tubeSaveSettings")).tubeSaveSettings?.language,
             update: await chrome.runtime.sendNativeMessage("fr.tubesave.chrome", { action: "check_update" }),
           }));
           assert.equal(state.language, "en", JSON.stringify(state));
-          assert.equal(state.update.currentVersion, reloaded, JSON.stringify(state));
+          assert.equal(state.update.currentVersion, version, JSON.stringify(state));
           assert.equal(state.update.available, false, JSON.stringify(state));
+          reloaded = version;
           break;
         }
       } catch (error) {
         if (error.code === "ERR_ASSERTION") throw error;
         // The extension is temporarily unavailable while Chrome reloads it.
       } finally {
-        await active.close();
+        if (!active.isClosed()) {
+          await active.close().catch((error) => {
+            if (!/No target with given id|Session closed/i.test(error.message)) throw error;
+          });
+        }
       }
       await new Promise((resolve) => setTimeout(resolve, 750));
     }
