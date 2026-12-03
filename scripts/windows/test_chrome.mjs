@@ -43,8 +43,10 @@ try {
     await popup.click("#check-update");
     await popup.waitForFunction(() => {
       const button = document.querySelector("#check-update");
-      return /(?:terminée|complete)/i.test(button.textContent);
+      return /(?:terminée|complete|réessayer|retry)/i.test(button.textContent);
     }, { timeout: 180000 });
+    const result = await popup.$eval("#update-status", (status) => status.textContent);
+    assert.match(result, /(?:installée|installed)/i, result);
     const deadline = Date.now() + 15000;
     let reloaded;
     while (Date.now() < deadline) {

@@ -47,6 +47,12 @@ jobs:
           $manifest = Get-Content build/windows/Chrome/manifest.json | ConvertFrom-Json
           $manifest.version = $version
           $manifest | ConvertTo-Json -Depth 20 | Set-Content build/windows/Chrome/manifest.json -Encoding utf8NoBOM
+          $popupPath = "build/windows/Chrome/popup.js"
+          $popup = Get-Content $popupPath -Raw
+          $versionConstant = 'const EXPECTED_EXTENSION_VERSION = "[0-9]+\.[0-9]+\.[0-9]+";'
+          if ($popup -notmatch $versionConstant) { throw "ClipFlow popup version constant is missing." }
+          $popup = $popup -replace $versionConstant, ('const EXPECTED_EXTENSION_VERSION = "{0}";' -f $version)
+          Set-Content $popupPath -Value $popup -NoNewline -Encoding utf8NoBOM
           Set-Content build/windows/installed-version.txt -Value $version -NoNewline -Encoding ascii
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           & $iscc scripts/windows/ClipFlow.iss
