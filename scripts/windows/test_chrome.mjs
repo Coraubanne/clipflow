@@ -17,6 +17,15 @@ const browser = await puppeteer.launch({
   args: ["--enable-unsafe-extension-debugging"],
 });
 try {
+  // Match a manual unpacked install. Chrome disables unpacked extensions
+  // on reload when developer mode is off, even if DevTools loaded them.
+  const manager = await browser.newPage();
+  await manager.goto("chrome://extensions/");
+  await manager.evaluate(async () => {
+    await chrome.developerPrivate.updateProfileConfiguration({ inDeveloperMode: true });
+  });
+  await manager.close();
+
   const extensionPath = path.join(process.env.LOCALAPPDATA, "ClipFlow", "Program", "Chrome");
   const extensionId = await browser.installExtension(extensionPath);
   const popup = await browser.newPage();
