@@ -3,6 +3,7 @@
 import re
 import subprocess
 
+from clipflow_platform import child_process_options
 from yt_dlp.globals import postprocessors
 from yt_dlp.postprocessor.ffmpeg import FFmpegPostProcessorError, FFmpegVideoConvertorPP
 
@@ -41,7 +42,7 @@ class ClipFlow4KPP(FFmpegVideoConvertorPP):
             # FFmpeg prints stream metadata before requesting an output file.
             probe = subprocess.run(
                 [self.executable, "-hide_banner", "-i", self._ffmpeg_filename_argument(path)],
-                capture_output=True, text=True, timeout=5, check=False,
+                capture_output=True, text=True, timeout=5, check=False, **child_process_options(),
             )
         except (OSError, subprocess.TimeoutExpired):
             stream_info = ""

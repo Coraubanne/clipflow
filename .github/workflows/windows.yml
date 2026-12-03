@@ -43,6 +43,12 @@ jobs:
           $setup = Start-Process build/windows/ClipFlow-Windows-x64-Setup.exe -ArgumentList /VERYSILENT,/SUPPRESSMSGBOXES,/NORESTART -PassThru -Wait
           if ($setup.ExitCode) { exit $setup.ExitCode }
           python scripts/windows/test_install.py
+      - name: Test the extension in Chrome
+        run: |
+          npm install --prefix build/windows/qa --no-save --no-package-lock puppeteer-core@25.10.0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item scripts/windows/test_chrome.mjs build/windows/qa
+          node build/windows/qa/test_chrome.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: ClipFlow-Windows-x64

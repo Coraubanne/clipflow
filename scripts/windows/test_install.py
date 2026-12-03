@@ -54,24 +54,33 @@ def main():
     assert send(host, origin, action="ping")["version"]
 
     with tempfile.TemporaryDirectory(prefix="ClipFlow échantillon ") as folder:
-        result = send(
-            host, origin, action="download", browser="chrome", quality="best",
-            url="https://developer.mozilla.org/shared-assets/videos/flower.mp4",
-            destination="custom", destinationPath=folder, completionSound=False,
-        )
-        job_id = result["jobId"]
-        deadline = time.monotonic() + 70
-        status = {}
-        while time.monotonic() < deadline:
-            status = send(host, origin, action="status", jobId=job_id)
-            if status["state"] not in {"queued", "running", "unknown"}:
-                break
-            time.sleep(1)
-        assert status["state"] == "complete", status
-        assert status["actualHeight"] > 0, status
-        files = list(Path(folder).glob("*.mp4"))
-        assert len(files) == 1 and files[0].stat().st_size > 10000, files
-        print(f"Downloaded {status['actualHeight']}p MP4 through the installed native host.")
+        jobs = {}
+        for extension in ("mp4", "webm"):
+            destination = Path(folder) / extension
+            destination.mkdir()
+            result = send(
+                host, origin, action="download", browser="chrome", quality="best",
+                url=f"https://developer.mozilla.org/shared-assets/videos/flower.{extension}",
+                destination="custom", destinationPath=str(destination), completionSound=False,
+            )
+            jobs[result["jobId"]] = destination
+
+        deadline = time.monotonic() + 100
+        while jobs and time.monotonic() < deadline:
+            for job_id, destination in list(jobs.items()):
+                status = send(host, origin, action="status", jobId=job_id)
+                if status["state"] in {"queued", "running", "unknown"}:
+                    continue
+                assert status["state"] == "complete", status
+                assert status["actualHeight"] > 0, status
+                files = list(destination.glob("*.mp4"))
+                assert len(files) == 1 and files[0].stat().st_size > 10000, files
+                assert not list(destination.glob("*.webm"))
+                print(f"{destination.name}: saved {status['actualHeight']}p MP4 through the installed native host.")
+                del jobs[job_id]
+            if jobs:
+                time.sleep(1)
+        assert not jobs, f"Jobs did not finish: {jobs}"
 
 
 if __name__ == "__main__":

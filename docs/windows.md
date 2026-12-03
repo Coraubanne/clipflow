@@ -13,4 +13,4 @@ Pour mettre à jour cette version d’essai, installez le nouvel exécutable au 
 
 ## Build
 
-The [Windows workflow](https://github.com/Coraubanne/clipflow/actions/workflows/windows.yml) packages the companion and Chrome files with PyInstaller and Inno Setup. After installing on a Windows runner, it checks Chrome's native messaging registry entry, verifies the bundled yt-dlp and Deno executables, and downloads a sample MP4 through the host into a custom directory. The success artifact contains the single Windows setup file.
+The [Windows workflow](https://github.com/Coraubanne/clipflow/actions/workflows/windows.yml) packages the companion and Chrome files with PyInstaller and Inno Setup. After installing on a Windows runner, it checks Chrome's native messaging registry entry, verifies the bundled yt-dlp and Deno executables, downloads an MP4 and converts a WebM into a custom directory, then checks the native connection from an isolated Chrome session. The success artifact contains the single Windows setup file.

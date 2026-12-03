@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ClipFlow, interface macOS minimaliste autour du projet officiel yt-dlp."""
+"""ClipFlow’s background download engine built around yt-dlp."""
 
 from __future__ import annotations
 
@@ -1147,7 +1147,8 @@ def build_download_command(
     title_hint: str | None = None,
 ) -> list[str]:
     if not ffmpeg:
-        raise ValueError("FFmpeg est nécessaire. Relancez installer.command.")
+        installer = "ClipFlow-Windows-x64-Setup.exe" if IS_WINDOWS else "installer.command"
+        raise ValueError(f"FFmpeg est nécessaire. Relancez {installer}.")
 
     output_template = direct_stream_output_template(
         url, referer, title_hint, frame_io_original=profile == FRAME_IO_ORIGINAL_PROFILE,
