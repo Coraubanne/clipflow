@@ -15,11 +15,12 @@ def build_firefox_extension(target: Path) -> None:
     manifest = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
     manifest.pop("key", None)
     manifest["background"] = {"scripts": ["background.js"]}
+    manifest["incognito"] = "not_allowed"
     manifest["browser_specific_settings"] = {
         "gecko": {
             "id": EXTENSION_ID,
             "strict_min_version": "140.0",
-            "data_collection_permissions": {"required": ["none"]},
+            "data_collection_permissions": {"required": ["browsingActivity", "websiteContent"]},
         }
     }
     target.parent.mkdir(parents=True, exist_ok=True)

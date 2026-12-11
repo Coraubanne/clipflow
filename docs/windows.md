@@ -4,7 +4,7 @@ La version d’essai cible **Windows 11 x64 et Google Chrome**. L’installateur
 
 ## Installation
 
-1. Téléchargez et lancez [ClipFlow-Windows-x64-Setup.exe](https://github.com/Coraubanne/clipflow/releases/download/windows-v2.19.15/ClipFlow-Windows-x64-Setup.exe).
+1. Téléchargez et lancez [ClipFlow-Windows-x64-Setup.exe](https://github.com/Coraubanne/clipflow/releases/download/windows-v2.19.16/ClipFlow-Windows-x64-Setup.exe).
 2. Dans Chrome, ouvrez `chrome://extensions` et activez le **Mode développeur**.
 3. Cliquez sur **Charger l’extension non empaquetée** et, dans le sélecteur, collez `%LOCALAPPDATA%\ClipFlow\Program\Chrome`. Vous pouvez épingler ClipFlow à la barre d’outils.
 4. Ouvrez une page vidéo et cliquez sur ClipFlow pour lancer le téléchargement. Le dossier **Téléchargements** de Windows est utilisé par défaut. Le réglage **Autre dossier…** mémorise le dossier choisi.

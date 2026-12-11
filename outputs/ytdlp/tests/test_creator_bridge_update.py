@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -45,13 +46,9 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
                 f"else /bin/cp '{archive}' \"$2\"; fi\n"
             )
             curl.chmod(0o700)
-            premiere_running = root / "premiere-running"
-            pgrep = root / "pgrep"
-            pgrep.write_text(f"#!/bin/zsh\n[[ -f '{premiere_running}' ]]\n")
-            pgrep.chmod(0o700)
             source = (project / "creator-bridge-update.sh").read_text()
             helper = root / "updater.sh"
-            helper.write_text(source.replace("/usr/bin/curl", str(curl)).replace("/usr/bin/pgrep", str(pgrep)))
+            helper.write_text(source.replace("/usr/bin/curl", str(curl)))
             other_helper = root / "other-updater.sh"
             shutil.copyfile(helper, other_helper)
             home = root / "home"
@@ -90,7 +87,6 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
             # Start the race from clean disk state after checking the interrupted update.
             new_install = install_root / f"{plugin_id}_{release_version}"
             shutil.rmtree(new_install)
-            premiere_running.touch()
             commands = [
                 ["/bin/zsh", str(script), "install", release_version, str(home)]
                 for script in (helper, other_helper)
@@ -106,24 +102,57 @@ class CreatorBridgeUpdateTests(unittest.TestCase):
             }
             self.assertEqual(json.loads(registry.read_text())["plugins"], [unrelated, current_registration])
             self.assertTrue(old_install.exists())
-            premiere_running.unlink()
-            # Repair the exact failure from an earlier updater. The new files
-            # are already installed and Adobe still points to a missing path.
+            # Simulate another Adobe install rebuilding Premiere's registry after
+            # the update. The previous registration can still load its files.
+            registry.write_text(json.dumps({"plugins": [unrelated, registered, registered]}))
+            self.assertTrue((old_install / "manifest.json").is_file())
+            repaired = invoke(other_helper, "repair")
+            self.assertEqual(repaired.returncode, 0, repaired.stderr)
+            self.assertEqual(json.loads(registry.read_text())["plugins"], [unrelated, current_registration])
+            self.assertTrue(old_install.exists())
+
+            # A user coming from the broken release may already have lost the
+            # old folder. Re-register the current install in that case, too.
             shutil.rmtree(old_install)
             registry.write_text(json.dumps({"plugins": [unrelated, registered]}))
             repaired = invoke(other_helper, "check")
             self.assertEqual(repaired.returncode, 0, repaired.stderr)
             self.assertEqual(json.loads(registry.read_text())["plugins"], [unrelated, current_registration])
-            shutil.copytree(plugin, old_install)
-            self.assertEqual(invoke(other_helper, "repair").returncode, 0)
-            self.assertFalse(old_install.exists())
             current = json.loads(invoke(other_helper, "check").stdout)
             self.assertEqual(current["currentVersion"], release_version)
             self.assertFalse(current["available"])
             bundled = invoke(other_helper, "install-local", str(plugin))
             self.assertEqual(bundled.returncode, 0, bundled.stderr)
             self.assertFalse(json.loads(bundled.stdout)["installed"])
-            self.assertFalse(old_install.exists())
+
+            adobe = root / "UnifiedPluginInstallerAgent"
+            adobe_version = root / "adobe-version"
+            adobe_version.write_text("1.1.0")
+            adobe.write_text(
+                "#!/bin/zsh -e\n"
+                "if [[ $1 == --list && $2 == all ]]; then\n"
+                f"  printf '\\n Enabled    Creator Bridge    %s\\n' \"$(<'{adobe_version}')\"\n"
+                "elif [[ $1 == --install ]]; then\n"
+                "  [[ $2 == *.ccx ]]\n"
+                "  /usr/bin/unzip -tq \"$2\"\n"
+                f"  /usr/bin/unzip -oq \"$2\" -d '{new_install}'\n"
+                f"  print -r -- '{release_version}' > '{adobe_version}'\n"
+                "else\n  exit 1\nfi\n"
+            )
+            adobe.chmod(0o700)
+            source = helper.read_text()
+            native_helper = root / "adobe-updater.sh"
+            start = source.index('adobe_installer="') + len('adobe_installer="')
+            end = source.index('"', start)
+            native_helper.write_text(source[:start] + str(adobe) + source[end:])
+            managed = subprocess.run(
+                ["/bin/zsh", str(native_helper), "install-local", str(plugin), str(home)],
+                env={**os.environ, "HOME": str(home)}, text=True, capture_output=True, timeout=15,
+            )
+            self.assertEqual(managed.returncode, 0, managed.stderr)
+            self.assertEqual(adobe_version.read_text().strip(), release_version)
+            self.assertFalse(json.loads(managed.stdout)["installed"])
+
             registry.unlink()
             self.assertEqual(invoke(helper, "repair").returncode, 0)
             self.assertEqual(json.loads(registry.read_text())["plugins"], [current_registration])
