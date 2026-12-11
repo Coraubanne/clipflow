@@ -10,7 +10,7 @@ Collectez des vidéos web pour le montage, la recherche d’archives et la produ
 
 | Système | Navigateur | Installateur |
 | --- | --- | --- |
-| **Windows 11 x64** · Bêta | Google Chrome | **[Télécharger pour Windows (.exe)](https://github.com/Coraubanne/clipflow/releases/download/windows-v2.19.15/ClipFlow-Windows-x64-Setup.exe)** |
+| **Windows 11 x64** · Bêta | Google Chrome | **[Télécharger pour Windows (.exe)](https://github.com/Coraubanne/clipflow/releases/download/windows-v2.19.16/ClipFlow-Windows-x64-Setup.exe)** |
 | **macOS 12+** · Apple Silicon | Google Chrome ou Firefox 140+ | **[Télécharger pour macOS (.dmg)](https://github.com/Coraubanne/clipflow/releases/latest/download/ClipFlow-Installer.dmg)** |
 
 Utilisez l’installateur de votre système. L’option GitHub **Code → Download ZIP** télécharge le code source.
@@ -23,7 +23,7 @@ Utilisez l’installateur de votre système. L’option GitHub **Code → Downlo
 2. Dans Chrome, ouvrez `chrome://extensions` et activez le **Mode développeur**.
 3. Cliquez sur **Charger l’extension non empaquetée** et choisissez `%LOCALAPPDATA%\ClipFlow\Program\Chrome`.
 
-Le chargement de l’extension se fait une seule fois. Si vous avez installé la première bêta Windows, lancez une fois l’installateur actuel pour activer les mises à jour depuis Chrome. [Notes de version Windows](https://github.com/Coraubanne/clipflow/releases/tag/windows-v2.19.15)
+Le chargement de l’extension se fait une seule fois. Si vous avez installé la première bêta Windows, lancez une fois l’installateur actuel pour activer les mises à jour depuis Chrome. [Notes de version Windows](https://github.com/Coraubanne/clipflow/releases/tag/windows-v2.19.16)
 
 ### macOS
 

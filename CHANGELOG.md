@@ -2,6 +2,12 @@
 
 All notable user-facing changes are documented here.
 
+## 2.19.16 — 2026-12-11
+
+- macOS : synchronisation de Creator Bridge avec Adobe Creative Cloud et protection des anciens chemins référencés.
+- Windows : version Chrome vérifiée et publiée sur le canal Windows.
+- Firefox : déclaration des données transmises au moteur local.
+
 ## 2.19.13 — 2026-12-03
 
 - Read the final video's resolution and show it in the extension. Flag downloads below the advertised resolution and label the 4K download and MKV-to-MP4 conversion phases separately.

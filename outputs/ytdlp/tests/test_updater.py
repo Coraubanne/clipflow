@@ -150,7 +150,7 @@ class UpdaterTests(unittest.TestCase):
         self.assertEqual(parse_semantic_version("2.9.1"), (2, 9, 1))
         self.assertEqual(normalized_release_tag("v2.19.13"), "v2.19.13")
         self.assertFalse(release_is_newer("v2.19.13"))
-        self.assertTrue(release_is_newer("v2.19.14"))
+        self.assertTrue(release_is_newer("v2.19.17"))
         self.assertTrue(release_is_newer("v3.0.0"))
         for value in ("2.9", "v2.09.1", "v2.9.1-beta", "../v2.9.2"):
             with self.assertRaises(UpdateError):
@@ -158,20 +158,20 @@ class UpdaterTests(unittest.TestCase):
 
     def test_latest_release_accepts_future_semantic_tag(self):
         payload = {
-            "tag_name": "v2.19.14",
-            "name": "ClipFlow 2.19.14",
+            "tag_name": "v2.19.17",
+            "name": "ClipFlow 2.19.17",
             "draft": False,
             "prerelease": False,
             "assets": [
-                {"id": 101, "name": "ClipFlow-complet-v2.19.14.zip"},
-                {"id": 102, "name": "ClipFlow-complet-v2.19.14.zip.sha256"},
+                {"id": 101, "name": "ClipFlow-complet-v2.19.17.zip"},
+                {"id": 102, "name": "ClipFlow-complet-v2.19.17.zip.sha256"},
             ],
         }
         with patch("updater._github_json", return_value=payload):
             result = latest_release(Path("/nonexistent"))
         self.assertTrue(result["available"])
-        self.assertEqual(result["releaseTag"], "v2.19.14")
-        self.assertEqual(result["latestVersion"], "2.19.14")
+        self.assertEqual(result["releaseTag"], "v2.19.17")
+        self.assertEqual(result["latestVersion"], "2.19.17")
         self.assertEqual(result["archiveAssetId"], 101)
 
     def test_github_token_is_read_without_exposing_configuration(self):

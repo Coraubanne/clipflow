@@ -10,7 +10,7 @@ Collect web video for editing, archival research and documentary production. Cli
 
 | Platform | Browser | Installer |
 | --- | --- | --- |
-| **Windows 11 x64** · Beta | Google Chrome | **[Download for Windows (.exe)](https://github.com/Coraubanne/clipflow/releases/download/windows-v2.19.15/ClipFlow-Windows-x64-Setup.exe)** |
+| **Windows 11 x64** · Beta | Google Chrome | **[Download for Windows (.exe)](https://github.com/Coraubanne/clipflow/releases/download/windows-v2.19.16/ClipFlow-Windows-x64-Setup.exe)** |
 | **macOS 12+** · Apple Silicon | Google Chrome or Firefox 140+ | **[Download for macOS (.dmg)](https://github.com/Coraubanne/clipflow/releases/latest/download/ClipFlow-Installer.dmg)** |
 
 Run the installer for your platform. GitHub’s **Code → Download ZIP** downloads the project source.
@@ -23,7 +23,7 @@ Run the installer for your platform. GitHub’s **Code → Download ZIP** downlo
 2. Open `chrome://extensions` in Chrome and turn on **Developer mode**.
 3. Click **Load unpacked** and select `%LOCALAPPDATA%\ClipFlow\Program\Chrome`.
 
-You only need to load the extension once. If you installed the first Windows beta, run the current installer once to enable updates from Chrome. [Windows release notes](https://github.com/Coraubanne/clipflow/releases/tag/windows-v2.19.15)
+You only need to load the extension once. If you installed the first Windows beta, run the current installer once to enable updates from Chrome. [Windows release notes](https://github.com/Coraubanne/clipflow/releases/tag/windows-v2.19.16)
 
 ### macOS
 
